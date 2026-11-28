@@ -27,7 +27,7 @@ extern "C" {
 #endif
 
 #define KVM_AUDIO_CHANNELS 2
-/** One block is 5 ms (rate / 200 frames); this is 5 ms at 96 kHz, the top rate. */
+/** A block is at most 5 ms of sound; this is 5 ms at 96 kHz, the top rate. */
 #define KVM_AUDIO_MAX_FRAMES 480
 
 typedef struct {

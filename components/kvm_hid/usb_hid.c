@@ -4,6 +4,7 @@
  */
 #include "usb_hid.h"
 
+#include <assert.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +43,7 @@
 #include "mmc.h"
 #include "xinput.h"
 #include "kvm_timing.h"
+#include "usb_budget.h"
 
 static const char *TAG = "usb_hid";
 
@@ -69,8 +71,6 @@ enum {
 
 /* The gamepad, when on: after the three above (MSC then moves to 4), or alone. */
 #define ITF_PAD_ADDED 3
-#define EPNUM_PAD_IN_ADDED 0x85
-#define EPNUM_PAD_OUT_ADDED 0x05
 
 #define HID_KBD_KEYS 6            /* boot-protocol keyboard: 6-key rollover */
 #define HID_QUEUE_DEPTH 192       /* HID reports that can queue to the worker */
@@ -94,29 +94,19 @@ enum {
  */
 #define USB_REATTACH_LONG_MS 1000
 
-/* MSC bulk endpoints, sharing endpoint number 4 (IN 0x84, OUT 0x04) beside the
- * three HID interrupt IN endpoints 0x81/0x82/0x83. */
-#define EPNUM_MSC_OUT 0x04
-#define EPNUM_MSC_IN 0x84
-
-/* The serial port: a notify endpoint and a bulk pair. The notify one is the
- * gamepad's number, so the two never come together: this port has 7 IN
- * endpoints besides EP0, and the pad plus the serial port would want 8. */
-#define EPNUM_CDC_NOTIF 0x85
-#define EPNUM_CDC_OUT 0x06
-#define EPNUM_CDC_IN 0x86
-#define STR_CDC 8 /* its interface name in s_string_descriptor */
-
-/* Serial and the gamepad are mutually exclusive, leaving the gamepad's OUT
- * endpoint free for video. The P4 high-speed controller provides a seventh
- * non-control IN endpoint at 0x87, even with a full-speed connection. */
-#define EPNUM_VIDEO_WITH_CDC_OUT EPNUM_PAD_OUT_ADDED
-#define EPNUM_VIDEO_WITH_CDC_IN 0x87
-
-/* The USB speaker (aud_usb): one isochronous OUT endpoint, no IN, so it fits
- * beside everything else. Its sound goes to kvm_audio (usb_source.c). */
-#define EPNUM_AUDIO_OUT 0x07
-#define STR_AUDIO 9
+/*
+ * Endpoint numbers are handed out in descriptor order: the three HID ones are
+ * 0x81-0x83, and each function after them takes the next free IN and OUT
+ * numbers. Which functions fit together is usb_budget.h's call (7 IN endpoints
+ * and a 4 KB FIFO on this port), not fixed pairs here.
+ */
+#if CONFIG_KVM_ENABLE_USB_VIDEO
+#define USB_VIDEO_BUILT true
+#else
+#define USB_VIDEO_BUILT false
+#endif
+#define STR_CDC 8   /* the serial port's interface name in s_string_descriptor */
+#define STR_AUDIO 9 /* the speaker's; its sound goes to kvm_audio (usb_source.c) */
 
 /* Espressif's VID with the product IDs esp_tinyusb would compute (bit 0 = CDC):
  * the plain device keeps the ID it always had, the one with a serial port gets
@@ -370,6 +360,7 @@ static const tusb_desc_device_t k_pad_device_desc = {
 #define CFG_DESC_MAX                                                                               \
     (TUD_CONFIG_DESC_LEN + NUM_HID_ITF * TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN +              \
      XINPUT_IFACE_DESC_LEN + TUD_MSC_DESC_LEN + TUD_CDC_DESC_LEN + USB_AUDIO_DESC_LEN + 64)
+/* The 64 at the end is screen sharing's interface (23 bytes) and slack. */
 
 /* A placeholder header: wTotalLength and bNumInterfaces are patched in once the
  * enabled blocks are known. */
@@ -402,22 +393,11 @@ _Static_assert(sizeof(k_hid_ifaces) == NUM_HID_ITF * TUD_HID_DESC_LEN, "one HID 
 static const uint8_t k_hid_kbd_legacy[] = {
     TUD_HID_DESCRIPTOR(ITF_KEYBOARD, 4, HID_ITF_PROTOCOL_KEYBOARD, sizeof(s_kbd_report_desc), 0x81, 8, 10),
 };
-/* The gamepad: 64-byte endpoints like the real pad. An interval of 4 is 4 ms at
- * full speed and 1 ms at high speed. */
-static const uint8_t k_pad_iface_added[] = {
-    TUD_HID_INOUT_DESCRIPTOR(ITF_PAD_ADDED, 0, HID_ITF_PROTOCOL_NONE, sizeof(s_pad_report_desc),
-                             EPNUM_PAD_OUT_ADDED, EPNUM_PAD_IN_ADDED, 64, 4),
-};
+/* The gamepad alone: 64-byte endpoints like the real pad. An interval of 4 is
+ * 4 ms at full speed and 1 ms at high speed. */
 static const uint8_t k_pad_iface_alone[] = {
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(s_pad_report_desc), 0x01, 0x81,
                              64, 4),
-};
-/* interface, string index, EP out, EP in, EP size */
-static const uint8_t k_msc_iface_fs[] = {
-    TUD_MSC_DESCRIPTOR(ITF_MSC, 7, EPNUM_MSC_OUT, EPNUM_MSC_IN, 64),
-};
-static const uint8_t k_msc_iface_hs[] = {
-    TUD_MSC_DESCRIPTOR(ITF_MSC, 7, EPNUM_MSC_OUT, EPNUM_MSC_IN, 512),
 };
 
 static uint8_t s_fs_config_descriptor[CFG_DESC_MAX];
@@ -433,19 +413,22 @@ typedef enum { PAD_HORI = 0, PAD_XINPUT = 1, PAD_XID = 2 } pad_kind_t;
 static pad_kind_t s_pad_kind;
 
 /*
- * Assemble the configuration descriptor for the enabled functions into @p buf
- * and return its length. HID is always included (only the keyboard when
- * @p kbd_only, only the gamepad when @p pad is PAD_ALONE); @p msc_iface (the
- * speed's MSC block) is appended when @p with_msc, the serial port's two
- * interfaces after it when @p with_cdc, and the speaker's two when @p with_audio. The config header's wTotalLength and
- * bNumInterfaces are then patched to match what was actually emitted.
+ * Assemble the configuration descriptor for @p fns (usb_budget.h bits) into
+ * @p buf and return its length. Only the keyboard when @p kbd_only, only the
+ * gamepad when @p pad is PAD_ALONE; otherwise the three HID interfaces and then
+ * each function in @p fns, in usb_budget.h order, taking the next interface and
+ * endpoint numbers. Screen sharing comes last so the other numbers do not move
+ * when it appears and disappears. The header's wTotalLength and bNumInterfaces
+ * are patched to match what was emitted.
  */
 static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_only, pad_mode_t pad,
-                                      bool with_msc, const uint8_t *msc_iface, size_t msc_len,
-                                      bool with_cdc, bool with_audio, bool with_video)
+                                      uint32_t fns, bool with_video)
 {
     size_t n = 0;
     uint8_t ifaces = 0;
+    uint8_t ep_in = 0x80 | (NUM_HID_ITF + 1); /* after 0x81-0x83 */
+    uint8_t ep_out = 0x01;
+    const uint16_t bulk = full_speed ? 64 : 512;
     memcpy(buf + n, k_cfg_header, sizeof(k_cfg_header));
     n += sizeof(k_cfg_header);
     if (pad == PAD_ALONE) {
@@ -458,10 +441,14 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
             n += sizeof(k_pad_iface_alone);
         }
         ifaces = 1;
+        fns = 0;
+        with_video = false;
     } else if (kbd_only) {
         memcpy(buf + n, k_hid_kbd_legacy, sizeof(k_hid_kbd_legacy));
         n += sizeof(k_hid_kbd_legacy);
         ifaces = 1;
+        fns = 0;
+        with_video = false;
     } else {
         memcpy(buf + n, k_hid_ifaces, sizeof(k_hid_ifaces));
         if (full_speed) {
@@ -472,61 +459,68 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
         }
         n += sizeof(k_hid_ifaces);
         ifaces = NUM_HID_ITF;
-        if (pad == PAD_ADDED) {
-            if (s_pad_kind == PAD_XINPUT) {
-                n += xinput_iface_desc(buf + n, ITF_PAD_ADDED, EPNUM_PAD_IN_ADDED,
-                                       EPNUM_PAD_OUT_ADDED);
-            } else {
-                memcpy(buf + n, k_pad_iface_added, sizeof(k_pad_iface_added));
-                n += sizeof(k_pad_iface_added);
-            }
-            ifaces++;
-        }
     }
-    if (with_msc) {
-        memcpy(buf + n, msc_iface, msc_len);
-        buf[n + 2] = ifaces; /* bInterfaceNumber: next after the HID ones */
-        n += msc_len;
+    if (fns & KVM_USB_FN_BIT(KVM_USB_FN_PAD)) {
+        if (s_pad_kind == PAD_XINPUT) {
+            n += xinput_iface_desc(buf + n, ITF_PAD_ADDED, ep_in, ep_out);
+        } else {
+            const uint8_t padd[] = {
+                TUD_HID_INOUT_DESCRIPTOR(ITF_PAD_ADDED, 0, HID_ITF_PROTOCOL_NONE,
+                                         sizeof(s_pad_report_desc), ep_out, ep_in, 64, 4),
+            };
+            memcpy(buf + n, padd, sizeof(padd));
+            n += sizeof(padd);
+        }
+        ep_in++;
+        ep_out++;
         ifaces++;
     }
-    if (with_cdc) {
-        /* Built here, not kept as a constant: its interface numbers depend on
-         * whether virtual media came first. */
+    if (fns & KVM_USB_FN_BIT(KVM_USB_FN_MSC)) {
+        /* interface, string index, EP out, EP in, EP size */
+        const uint8_t msc[] = {TUD_MSC_DESCRIPTOR(ifaces, 7, ep_out, ep_in, bulk)};
+        memcpy(buf + n, msc, sizeof(msc));
+        n += sizeof(msc);
+        ep_in++;
+        ep_out++;
+        ifaces++;
+    }
+    if (fns & KVM_USB_FN_BIT(KVM_USB_FN_SERIAL)) {
         const uint8_t cdc[] = {
-            TUD_CDC_DESCRIPTOR(ifaces, STR_CDC, EPNUM_CDC_NOTIF, 16, EPNUM_CDC_OUT, EPNUM_CDC_IN,
-                               full_speed ? 64 : 512),
+            TUD_CDC_DESCRIPTOR(ifaces, STR_CDC, ep_in, 16, ep_out, (uint8_t)(ep_in + 1), bulk),
         };
         memcpy(buf + n, cdc, sizeof(cdc));
         n += sizeof(cdc);
+        ep_in += 2;
+        ep_out++;
         ifaces += 2;
     }
 #if CFG_TUD_AUDIO
-    if (with_audio) {
-        const uint8_t audio[] = {USB_AUDIO_DESC(ifaces, EPNUM_AUDIO_OUT, !full_speed)};
+    if (fns & KVM_USB_FN_BIT(KVM_USB_FN_SPEAKER)) {
+        const uint8_t audio[] = {USB_AUDIO_DESC(ifaces, ep_out, !full_speed)};
         _Static_assert(sizeof(audio) == USB_AUDIO_DESC_LEN, "speaker descriptor length");
         memcpy(buf + n, audio, sizeof(audio));
         n += sizeof(audio);
+        ep_out++;
         ifaces += 2;
     }
-#else
-    (void)with_audio;
 #endif
 #if CONFIG_KVM_ENABLE_USB_VIDEO
-    if (with_video && !kbd_only && pad != PAD_ALONE) {
-        const uint8_t video_out = with_cdc ? EPNUM_VIDEO_WITH_CDC_OUT : EPNUM_CDC_OUT;
-        const uint8_t video_in = with_cdc ? EPNUM_VIDEO_WITH_CDC_IN : EPNUM_CDC_IN;
+    if (with_video && (fns & KVM_USB_FN_BIT(KVM_USB_FN_VIDEO))) {
         const uint8_t video[] = {
             9, TUSB_DESC_INTERFACE, ifaces, 0, 2, TUSB_CLASS_VENDOR_SPECIFIC, USB_VIDEO_SUBCLASS, USB_VIDEO_PROTOCOL, 0,
-            7, TUSB_DESC_ENDPOINT, video_out, TUSB_XFER_BULK, full_speed ? 64 : 0, full_speed ? 0 : 2, 0,
-            7, TUSB_DESC_ENDPOINT, video_in, TUSB_XFER_BULK, full_speed ? 64 : 0, full_speed ? 0 : 2, 0,
+            7, TUSB_DESC_ENDPOINT, ep_out, TUSB_XFER_BULK, (uint8_t)(bulk & 0xff), (uint8_t)(bulk >> 8), 0,
+            7, TUSB_DESC_ENDPOINT, ep_in, TUSB_XFER_BULK, (uint8_t)(bulk & 0xff), (uint8_t)(bulk >> 8), 0,
         };
         memcpy(buf + n, video, sizeof(video));
         n += sizeof(video);
+        ep_in++;
+        ep_out++;
         ifaces++;
     }
 #else
     (void)with_video;
 #endif
+    assert((ep_in & 0x7f) <= KVM_USB_IN_EPS + 1); /* usb_budget_trim saw to it */
     buf[2] = (uint8_t)(n & 0xff); /* wTotalLength, little-endian */
     buf[3] = (uint8_t)(n >> 8);
     buf[4] = ifaces;              /* bNumInterfaces */
@@ -1102,6 +1096,18 @@ static void cdc_rx_cb(int itf, cdcacm_event_t *event)
 bool usb_hid_serial_present(void)
 {
     return s_cdc_present;
+}
+
+static uint32_t s_fns_on, s_fns_left_out;
+
+void usb_hid_functions(uint32_t *on, uint32_t *left_out)
+{
+    if (on) {
+        *on = s_fns_on;
+    }
+    if (left_out) {
+        *left_out = s_fns_left_out;
+    }
 }
 
 void usb_hid_serial_set_rx(void (*cb)(const uint8_t *data, size_t len))
@@ -2349,14 +2355,38 @@ esp_err_t usb_hid_init(void)
     }
     xinput_enable(s_pad != PAD_OFF && s_pad_kind != PAD_HORI, s_pad_kind == PAD_XID);
     xinput_set_done_cb(xinput_done);
-    const bool with_msc = !s_kbd_only && s_pad != PAD_ALONE && kvm_setting_bool("msc_enable");
-    s_msc_present = with_msc;
-    /* Not beside a gamepad: the two together want one IN endpoint more than
-     * this port has. */
     /* usb_serial: 0 off, 1 the serial console, 2 ESP-KVM Tools. */
     const int32_t serial_mode = kvm_setting_int("usb_serial");
-    const bool with_cdc = !s_kbd_only && s_pad == PAD_OFF && serial_mode != 0;
+    /*
+     * The settings refuse a set that does not fit the port, but a stored one
+     * can still be over: an older firmware allowed it, or a profile brought
+     * it. Then the lowest on usb_budget_trim's list step aside, and the
+     * keyboard and mice always stay.
+     */
+    uint32_t dropped;
+    const uint32_t fns = kvm_usb_budget_trim(
+        kvm_usb_fns_from_settings(kvm_setting_bool("usb_legacy"), (int)pad_setting,
+                                  kvm_setting_bool("msc_enable"), serial_mode,
+                                  CFG_TUD_AUDIO && kvm_setting_bool("aud_usb"),
+                                  USB_VIDEO_BUILT),
+        true, &dropped);
+    s_fns_on = fns;
+    s_fns_left_out = dropped;
+    const bool with_msc = fns & KVM_USB_FN_BIT(KVM_USB_FN_MSC);
+    s_msc_present = with_msc;
+    const bool with_cdc = fns & KVM_USB_FN_BIT(KVM_USB_FN_SERIAL);
     s_cdc_present = with_cdc;
+    for (int f = 0; f < KVM_USB_FN_COUNT; f++) {
+        if ((dropped & KVM_USB_FN_BIT(f)) && f != KVM_USB_FN_VIDEO) {
+            ESP_LOGW(TAG, "%s left out: the USB port has no room for it next to the rest",
+                     kvm_usb_fn_name((kvm_usb_fn_t)f));
+        }
+    }
+    if (dropped & KVM_USB_FN_BIT(KVM_USB_FN_PAD)) {
+        s_pad = PAD_OFF;
+        s_inst[FN_PAD] = -1;
+        xinput_enable(false, false);
+    }
     /* The names the target lists. ESP-KVM Tools finds its port by the USB
      * IDs, not by these. */
     s_usb_name = kvm_setting_int("usb_name");
@@ -2392,21 +2422,23 @@ esp_err_t usb_hid_init(void)
     }
     /* The speaker: not on the old-BIOS keyboard or a pad alone, which must
      * look like the real thing. */
-    const bool with_audio = CFG_TUD_AUDIO && !s_kbd_only && s_pad != PAD_ALONE && kvm_setting_bool("aud_usb");
+    const bool with_audio = fns & KVM_USB_FN_BIT(KVM_USB_FN_SPEAKER);
 #if CONFIG_KVM_ENABLE_USB_VIDEO
+    const bool with_video = fns & KVM_USB_FN_BIT(KVM_USB_FN_VIDEO);
     if (s_kbd_only || s_pad == PAD_ALONE) {
-        kvm_cap_report(KVM_CAP_USB_VIDEO, false, "USB video needs the composite USB mode");
+        kvm_cap_report(KVM_CAP_USB_VIDEO, false,
+                       "USB screen sharing does not work with the old BIOS keyboard or a pad-only gamepad.");
+    } else if (!with_video) {
+        kvm_cap_report(KVM_CAP_USB_VIDEO, false,
+                       "No USB endpoint is left for USB screen sharing. Turn off the gamepad, "
+                       "the serial port or virtual media.");
     }
 #endif
-    build_config_descriptor(s_fs_config_descriptor, true, s_kbd_only, s_pad, with_msc, k_msc_iface_fs,
-                            sizeof(k_msc_iface_fs), with_cdc, with_audio, true);
-    build_config_descriptor(s_hs_config_descriptor, false, s_kbd_only, s_pad, with_msc, k_msc_iface_hs,
-                            sizeof(k_msc_iface_hs), with_cdc, with_audio, true);
+    build_config_descriptor(s_fs_config_descriptor, true, s_kbd_only, s_pad, fns, true);
+    build_config_descriptor(s_hs_config_descriptor, false, s_kbd_only, s_pad, fns, true);
 #if CONFIG_KVM_ENABLE_USB_VIDEO
-    build_config_descriptor(s_fs_config_without_video, true, s_kbd_only, s_pad, with_msc, k_msc_iface_fs,
-                            sizeof(k_msc_iface_fs), with_cdc, with_audio, false);
-    build_config_descriptor(s_hs_config_without_video, false, s_kbd_only, s_pad, with_msc, k_msc_iface_hs,
-                            sizeof(k_msc_iface_hs), with_cdc, with_audio, false);
+    build_config_descriptor(s_fs_config_without_video, true, s_kbd_only, s_pad, fns, false);
+    build_config_descriptor(s_hs_config_without_video, false, s_kbd_only, s_pad, fns, false);
 #endif
     if (s_kbd_only) {
         ESP_LOGI(TAG, "USB functions: old BIOS mode - keyboard only, full speed");
@@ -2441,9 +2473,10 @@ esp_err_t usb_hid_init(void)
         }
     }
     tusb_cfg.descriptor.device = &s_kvm_device_desc;
-    static tusb_desc_device_t xinput_dev;
+    static tusb_desc_device_t xinput_dev, hori_dev;
     if (s_pad != PAD_OFF && s_pad_kind == PAD_HORI) {
-        tusb_cfg.descriptor.device = &k_pad_device_desc;
+        hori_dev = k_pad_device_desc;
+        tusb_cfg.descriptor.device = &hori_dev;
         s_string_descriptor[1] = "HORI CO.,LTD.";
         s_string_descriptor[2] = "POKKEN CONTROLLER";
         s_string_descriptor[3] = "0"; /* the pad as it always was */
@@ -2462,6 +2495,14 @@ esp_err_t usb_hid_init(void)
         s_string_descriptor[1] = "\xc2\xa9Microsoft Corporation";
         s_string_descriptor[2] = "Controller";
         s_string_descriptor[3] = "0";
+    }
+    if (s_pad == PAD_ADDED && (with_cdc || with_audio)) {
+        /* The pad's IDs, but the serial port and the speaker still come as an
+         * interface association, which the device class has to announce. */
+        tusb_desc_device_t *d = s_pad_kind == PAD_HORI ? &hori_dev : &xinput_dev;
+        d->bDeviceClass = TUSB_CLASS_MISC;
+        d->bDeviceSubClass = MISC_SUBCLASS_COMMON;
+        d->bDeviceProtocol = MISC_PROTOCOL_IAD;
     }
     tusb_cfg.descriptor.full_speed_config = s_fs_config_descriptor;
     tusb_cfg.descriptor.string = s_string_descriptor;
@@ -2523,7 +2564,7 @@ esp_err_t usb_hid_init(void)
     (void)esp_timer_create(&watch_args, &s_watchdog_timer);
     xSemaphoreGive(reconnect_mutex);
 #if CONFIG_KVM_ENABLE_USB_VIDEO
-    if (!s_kbd_only && s_pad != PAD_ALONE) {
+    if (!s_kbd_only && s_pad != PAD_ALONE && with_video) {
         if (s_reconnect_timer) {
             usb_video_init(s_fs_config_without_video[4], usb_video_visibility);
         } else {

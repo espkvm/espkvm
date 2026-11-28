@@ -7,6 +7,8 @@ idf_component_register(
         "kvm_profiles.c"
         "profile_match.c"
         "pin_conflict.c"
+        "usb_budget.c"
+        "kvm_task.c"
     INCLUDE_DIRS "include"
     REQUIRES
         espressif__cjson

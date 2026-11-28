@@ -36,6 +36,7 @@
 #include "esp_cam_ctlr.h"
 #include "esp_cam_ctlr_csi.h"
 #include "esp_ldo_regulator.h"
+#include "esp_private/dw_gdma.h"
 #include "hal/mipi_csi_types.h"
 #include "soc/clk_tree_defs.h"
 #include "soc/dw_gdma_struct.h"
@@ -481,6 +482,42 @@ static bool IRAM_ATTR cam_on_done(esp_cam_ctlr_handle_t h, esp_cam_ctlr_trans_t 
  * rewriting the bridge registers would leave the DMA expecting the old frame
  * size and every capture would time out.
  */
+/*
+ * Keep the DW-GDMA group alive across capture restarts.
+ *
+ * Deleting a channel in IDF 6.1 releases the group before it frees the
+ * channel's interrupt (channel_destroy in dw_gdma.c). With the CSI channel as
+ * the only one, the release clears hal->dev, turns the clock off and frees the
+ * group; a GDMA interrupt that lands before esp_intr_free then reads through a
+ * NULL dev. Seen on a P4-ETH: Load access fault in dw_gdma_channel_default_isr
+ * right after a mode change restarted capture.
+ *
+ * One idle channel that is never started holds a reference on the group, so a
+ * late interrupt finds a live group. It has no interrupt of its own.
+ */
+static void gdma_hold_group(void)
+{
+    static dw_gdma_channel_handle_t s_hold;
+    if (s_hold) {
+        return;
+    }
+    dw_gdma_channel_alloc_config_t cfg = {
+        .src = {.block_transfer_type = DW_GDMA_BLOCK_TRANSFER_CONTIGUOUS,
+                .role = DW_GDMA_ROLE_MEM,
+                .num_outstanding_requests = 1},
+        .dst = {.block_transfer_type = DW_GDMA_BLOCK_TRANSFER_CONTIGUOUS,
+                .role = DW_GDMA_ROLE_MEM,
+                .num_outstanding_requests = 1},
+        .flow_controller = DW_GDMA_FLOW_CTRL_SELF,
+        .chan_priority = 0,
+    };
+    esp_err_t err = dw_gdma_new_channel(&cfg, &s_hold);
+    if (err != ESP_OK) {
+        ESP_LOGW(CAPTURE_LOG_TAG, "gdma hold channel: %s", esp_err_to_name(err));
+        s_hold = NULL;
+    }
+}
+
 static esp_err_t csi_create(capture_ctx_t *c, uint32_t hres, uint32_t vres)
 {
     esp_cam_ctlr_csi_config_t csi_cfg = {
@@ -514,6 +551,7 @@ static esp_err_t csi_create(capture_ctx_t *c, uint32_t hres, uint32_t vres)
     };
     capture_fill_esp_cam_color_types(&csi_cfg, &isp_cfg);
 
+    gdma_hold_group();
     ESP_RETURN_ON_ERROR(esp_cam_new_csi_ctlr(&csi_cfg, &s_cam), CAPTURE_LOG_TAG, "csi ctlr");
     /* Before rev 3.0 PSRAM bandwidth is the ceiling above 720p: frames nobody
      * encodes only take it from the encoder. Measured on a P4-ETH rev 1.3 at
@@ -585,6 +623,16 @@ void capture_tc_unlock(capture_ctx_t *c)
     if (c && c->tc_mu) {
         xSemaphoreGive(c->tc_mu);
     }
+}
+
+bool capture_bridge_lock(uint32_t timeout_ms)
+{
+    return capture_tc_lock(&s_cap, timeout_ms);
+}
+
+void capture_bridge_unlock(void)
+{
+    capture_tc_unlock(&s_cap);
 }
 
 /*
@@ -1266,8 +1314,15 @@ void capture_monitor_start(capture_ctx_t *c)
     if (!c) {
         return;
     }
-    /* Below the capture task: telemetry must never delay an encode. */
-    xTaskCreatePinnedToCore(capture_monitor_task, "cam_mon", 4096, c, 4, NULL, 0);
+    /*
+     * One step above the capture task. This task holds the capture chip's I2C
+     * bus while it reads, and the capture task can keep core 0 busy for a
+     * second at a time. Below it, the monitor was pushed off the core in the
+     * middle of a read with the bus still locked, and CEC's reads on the other
+     * core timed out waiting for it, dozens of times a minute. It spends its
+     * time waiting on I2C, not computing, so it costs an encode nothing.
+     */
+    xTaskCreatePinnedToCore(capture_monitor_task, "cam_mon", 4096, c, 6, NULL, 0);
 }
 void capture_frame_counter(uint32_t *frames, int64_t *last_us)
 {

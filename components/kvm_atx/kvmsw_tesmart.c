@@ -28,6 +28,7 @@
 #include "freertos/task.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#include "kvm_task.h"
 
 static const char *TAG = "tesmart";
 
@@ -205,7 +206,7 @@ esp_err_t kvmsw_tesmart_apply(bool on, const char *host, int port, int ports)
 {
     if (!s_q) {
         s_q = xQueueCreate(4, sizeof(int));
-        if (!s_q || xTaskCreate(task, "tesmart", 3072, NULL, 4, NULL) != pdPASS) {
+        if (!s_q || kvm_task_create_quiet(task, "tesmart", 3072, NULL, 4, NULL) != pdPASS) {
             return ESP_ERR_NO_MEM;
         }
     }

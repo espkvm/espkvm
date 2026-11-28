@@ -173,7 +173,7 @@ int main(int argc, char **argv)
     memset(text, ' ', cols * rows);
     const char *l0 = "Aptio Setup Utility - Copyright (C) 2026 American Megatrends, Inc.";
     const char *l1 = "  Boot Option #1     [UEFI: Samsung SSD 990 PRO 2TB]";
-    const char *l2 = "  Serial Number: 5CG9382KJ7   IP: 192.168.1.14   MAC: e8:f6:0a:e0:cb:87";
+    const char *l2 = "  Serial Number: 5CG9382KJ7   IP: 192.168.1.14   MAC: 02:1a:2b:3c:4d:5e";
     const char *l3 = "  Symbols: !@#$%^&*()_+-=[]{}|;':\",./<>?`~";
     memcpy(text + 0 * cols, l0, strlen(l0));
     memcpy(text + 5 * cols, l1, strlen(l1));
@@ -206,7 +206,7 @@ int main(int argc, char **argv)
         check(strstr(out, l0) != NULL, "header line came back exactly");
         check(strstr(out, "[UEFI: Samsung SSD 990 PRO 2TB]") != NULL,
               "the inverted (selected) row came back");
-        check(strstr(out, "e8:f6:0a:e0:cb:87") != NULL, "the MAC came back");
+        check(strstr(out, "02:1a:2b:3c:4d:5e") != NULL, "the MAC came back");
         check(strstr(out, l3) != NULL, "every ASCII symbol came back");
         check(strstr(out, "───") != NULL, "box drawing came back as Unicode");
         check(strstr(out, "   \n") == NULL, "trailing blanks are trimmed");

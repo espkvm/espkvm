@@ -52,6 +52,7 @@
 #include "kvm_wg.h"
 #include "web_priv.h"
 #include "wifi.h"
+#include "kvm_task.h"
 
 static const char *TAG = "net_guard";
 
@@ -716,7 +717,7 @@ void kvm_net_guard_start(void)
         }
     }
 
-    if (xTaskCreate(guard_task, "net_guard", 6144, NULL, 3, NULL) != pdPASS) {
+    if (kvm_task_create_quiet(guard_task, "net_guard", 6144, NULL, 3, NULL) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the network guard");
     }
 }

@@ -684,8 +684,10 @@ httpd_handle_t http_server_start(void)
              * into a few milliseconds.
              */
             ssl.session_tickets = true;
-            /* The Let's Encrypt certificate, for clients asking for the tailnet name. */
-            ssl.cert_select_cb = kvm_acme_sni_cb;
+            /* The Let's Encrypt certificate for the tailnet name, and a limit
+             * on how much time full handshakes may take. */
+            ssl.cert_select_cb = web_tls_hello_cb;
+            ssl.user_cb = web_tls_session_cb;
 
             const bool was_byo = id.byo;
             esp_err_t err = httpd_ssl_start(&h, &ssl);
@@ -876,6 +878,11 @@ httpd_handle_t http_server_start(void)
     const httpd_uri_t *tools_uris = tools_api_routes(&n_tools);
     for (size_t i = 0; i < n_tools; i++) {
         register_route(h, &tools_uris[i]);
+    }
+    size_t n_usb = 0;
+    const httpd_uri_t *usb_uris = usb_api_routes(&n_usb);
+    for (size_t i = 0; i < n_usb; i++) {
+        register_route(h, &usb_uris[i]);
     }
     size_t n_redfish = 0;
     const httpd_uri_t *redfish_uris = redfish_api_routes(&n_redfish);

@@ -119,6 +119,41 @@ static void forget(kvm_cec_device_t *d)
 
 /* ---------------------------------------------------------------- the line */
 
+/* Each bridge access holds capture's bridge mutex, so the mode monitor
+ * waiting for the bus lifts this low-priority task instead of timing out. */
+#define BRIDGE_WAIT_MS 100
+
+static esp_err_t bridge_enable(bool on, uint8_t logical_addr)
+{
+    if (!capture_bridge_lock(BRIDGE_WAIT_MS)) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err = s_bridge->ops->cec_enable(s_bridge->dev, on, logical_addr);
+    capture_bridge_unlock();
+    return err;
+}
+
+static esp_err_t bridge_transmit(const kvm_bridge_cec_frame_t *f, uint8_t free_bits)
+{
+    if (!capture_bridge_lock(BRIDGE_WAIT_MS)) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err = s_bridge->ops->cec_transmit(s_bridge->dev, f, free_bits);
+    capture_bridge_unlock();
+    return err;
+}
+
+static void bridge_poll(kvm_bridge_cec_frame_t *rx, bool *got, kvm_bridge_cec_tx_t *v)
+{
+    *got = false;
+    *v = KVM_BRIDGE_CEC_TX_NONE;
+    if (!capture_bridge_lock(BRIDGE_WAIT_MS)) {
+        return;
+    }
+    s_bridge->ops->cec_poll(s_bridge->dev, rx, got, v);
+    capture_bridge_unlock();
+}
+
 /* Send one frame and wait for the verdict: 0 ok, 1 nack, 2 arbitration lost,
  * 3 error, 4 timeout. Frames heard meanwhile are held for the main loop. */
 static uint8_t tx_now(const kvm_bridge_cec_frame_t *f)
@@ -126,7 +161,7 @@ static uint8_t tx_now(const kvm_bridge_cec_frame_t *f)
     uint8_t result = 4;
     for (int attempt = 0; attempt < 3; attempt++) {
         /* A retry waits longer for a free line, as the spec asks. */
-        if (s_bridge->ops->cec_transmit(s_bridge->dev, f, attempt ? 7 : 5) != ESP_OK) {
+        if (bridge_transmit(f, attempt ? 7 : 5) != ESP_OK) {
             result = 3;
             break;
         }
@@ -136,7 +171,7 @@ static uint8_t tx_now(const kvm_bridge_cec_frame_t *f)
             kvm_bridge_cec_frame_t rx = {0};
             bool got = false;
             kvm_bridge_cec_tx_t v = KVM_BRIDGE_CEC_TX_NONE;
-            s_bridge->ops->cec_poll(s_bridge->dev, &rx, &got, &v);
+            bridge_poll(&rx, &got, &v);
             if (got && s_held_n < HELD_MAX) {
                 s_held[s_held_n++] = rx;
             }
@@ -374,7 +409,7 @@ static void scan(void)
 /* Take logical address 0, or 14 when a real TV already answers at 0. */
 static esp_err_t claim(void)
 {
-    esp_err_t err = s_bridge->ops->cec_enable(s_bridge->dev, true, 15);
+    esp_err_t err = bridge_enable(true, 15);
     if (err != ESP_OK) {
         return err;
     }
@@ -384,7 +419,7 @@ static esp_err_t claim(void)
         s_own = 14;
         ESP_LOGW(TAG, "a TV already holds logical address 0; using 14");
     }
-    return s_bridge->ops->cec_enable(s_bridge->dev, true, s_own);
+    return bridge_enable(true, s_own);
 }
 
 static void cec_task(void *arg)
@@ -406,7 +441,7 @@ static void cec_task(void *arg)
     for (;;) {
         if (!kvm_setting_bool("cec_enable")) {
             if (s_running) {
-                (void)s_bridge->ops->cec_enable(s_bridge->dev, false, 15);
+                (void)bridge_enable(false, 15);
                 s_running = false;
                 ESP_LOGI(TAG, "off");
             }
@@ -446,7 +481,7 @@ static void cec_task(void *arg)
         kvm_bridge_cec_frame_t rx = {0};
         bool got = false;
         kvm_bridge_cec_tx_t v;
-        s_bridge->ops->cec_poll(s_bridge->dev, &rx, &got, &v);
+        bridge_poll(&rx, &got, &v);
         if (got && s_held_n < HELD_MAX) {
             s_held[s_held_n++] = rx;
         }

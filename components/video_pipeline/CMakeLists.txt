@@ -39,6 +39,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_i2c
         esp_driver_cam
+        esp_driver_dma
         esp_driver_isp
         esp_driver_jpeg
         esp_hw_support

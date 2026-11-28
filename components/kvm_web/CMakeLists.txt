@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "http_server.c"
+        "tls_guard.c"
         "system_api.c"
         "screentext_api.c"
         "update_api.c"
@@ -27,6 +28,7 @@ idf_component_register(
         "regions_api.c"
         "serial_api.c"
         "tools_api.c"
+        "usb_api.c"
         "redfish_api.c"
         "netlog_api.c"
         "audio_api.c"

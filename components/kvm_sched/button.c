@@ -24,6 +24,7 @@
 #include "kvm_menu.h"
 #include "kvm_settings.h"
 #include "sdkconfig.h"
+#include "kvm_task.h"
 
 static const char *TAG = "button";
 
@@ -169,7 +170,7 @@ void kvm_button_init(void)
 {
     /* Internal stack: actions such as the network mode or the display switch
        write settings to flash, and a flash write asserts on a PSRAM stack. */
-    if (xTaskCreate(task, "button", 6144, NULL, 3, NULL) != pdPASS) {
+    if (kvm_task_create_quiet(task, "button", 6144, NULL, 3, NULL) != pdPASS) {
         ESP_LOGE(TAG, "could not start the button task");
     }
 }

@@ -16,8 +16,8 @@ esp_err_t opus_init(void);
 
 /* The encoder takes 48 kHz, whatever the source plays. */
 #define OUT_RATE 48000u
-/* A 5 ms block is rate / 200 frames at any rate, so 240 at 48 kHz; one more
-   for the rounding. */
+/* A block is at most 5 ms, so 240 frames at 48 kHz; one more for the
+   rounding. */
 #define RESAMPLE_MAX (OUT_RATE / 200 + 1)
 
 /*

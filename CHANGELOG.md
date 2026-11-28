@@ -4,6 +4,24 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-11-28
+
+### Added
+
+- Turn the phone on its side and the console goes full screen, as on video sites. Turn it upright and it comes back, if turning is what took it there. Some browsers want a tap first, and then the first tap after turning does it. iPhone Safari has no full screen for pages, so nothing changes there. Settings, UI, Full screen, "Full screen when the phone turns sideways", on by default.
+- Screenshots during USB screen sharing. The Screenshot button turns into "Download screenshot" and saves the picture from the browser, since the card only gets HDMI screenshots. From [@rvben](https://github.com/rvben) ([console#5](https://github.com/espkvm/console/pull/5)).
+
+### Changed
+
+- The gamepad and the serial port over USB can be on together now. Before, the serial port stayed off next to a gamepad. The device now hands out USB endpoints as it builds its USB description, and Settings refuses a set that does not fit the port: 7 endpoints and 4 KB of USB buffer. With the gamepad, virtual media and the serial port all on, no endpoint is left for USB screen sharing, and Settings, Video says why. With a gamepad on, the device takes the pad's USB IDs, and ESP-KVM Tools finds its port under them from version 0.2.1. A new tab, Settings, USB, lists what the target gets on its USB cable, how many endpoints each function takes and how full the port is, with the switches for all of them in one place. A choice that would not fit is greyed out. The USB names moved there from System.
+
+### Fixed
+
+- HDMI sound did not start on a busy board, such as a Function EV with Tailscale, Wi-Fi and Ethernet all on. The log said "allocate DMA buffer failed" every 2 seconds, and the console warned about low memory. The sound receiver needs 10 KB of fast internal memory in one place, and by the time someone listened the network had taken it in small pieces. Now the receiver takes it at boot and keeps it, and a new sample rate no longer needs new buffers. To pay for it, a few tasks that mostly wait keep their stacks in the chip's slower LP memory, and the Tailscale task that does the key exchange no longer lands there: from LP memory each key took 410 ms instead of 9.
+- On a TC358743 board busy with 1080p H.264, the log filled with "I2C transfer failed ... bus wedged?", dozens of times a minute, and each time an HDMI-CEC check was lost. The bus was fine. The task that watches the HDMI input ran below the capture task on the same core, and capture pushed it off the core for up to 1.7 s while it held the bus. It now runs above the capture task, so a new HDMI mode is noticed without that wait too. The same message came now and then with two people watching: the HDMI-CEC task, which runs low, held the bus while sending video to them pushed it off the core. CEC now takes the same lock as the capture side, and a capture task waiting for it lifts its priority.
+- A client that kept opening new HTTPS connections could restart the device, and with video going it did so again and again, until the device gave up on the firmware and started the other copy on the flash. A full TLS handshake costs this chip about a third of a second, and back to back they kept a core busy until the task watchdog reset it. Now the time spent on handshakes is limited: past about one full handshake a second on average, new connections are turned away at once until it calms down. Open connections are not touched, and a browser that comes back to the device resumes its session, which costs a few milliseconds and barely counts.
+- A rare restart when the HDMI picture changed mode. Restarting capture deletes its DMA channel, and in ESP-IDF 6.1 that frees the DMA controller's state before it removes the interrupt handler, so an interrupt in between crashed the device. The firmware now keeps the controller in use, so it is never freed.
+
 ## [0.92.0] - 2026-11-25
 
 ### Added

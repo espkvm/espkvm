@@ -188,9 +188,15 @@ void usb_hid_release_console(void);
 /** Is a gamepad part of the USB device (the usb_pad setting, from boot)? */
 bool usb_hid_pad_present(void);
 
+/**
+ * The USB functions in the descriptor since boot (usb_budget.h bits), and the
+ * ones the settings asked for that did not fit and were left out.
+ */
+void usb_hid_functions(uint32_t *on, uint32_t *left_out);
+
 /*
  * The serial port on the target's USB cable (usb_serial), present when it was
- * on at boot, for the serial console or ESP-KVM Tools, and no gamepad took its place. Bytes from the target go to the
+ * on at boot, for the serial console or ESP-KVM Tools. Bytes from the target go to the
  * callback, from TinyUSB's task. A write returns how much went into the port.
  */
 bool usb_hid_serial_present(void);

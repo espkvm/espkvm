@@ -1204,8 +1204,7 @@ static const kvm_setting_t s_settings[] = {
                 "\"Serial console\": the serial console uses it instead of the pins below; on Linux "
                 "run a login on it with \"systemctl enable --now serial-getty@ttyACM0\". "
                 "\"ESP-KVM Tools\": for the small program of that name on the target, which shows "
-                "what the machine is and shares its clipboard. Not together with a gamepad. "
-                "Takes effect after a restart.",
+                "what the machine is and shares its clipboard. Takes effect after a restart.",
         .min = 0, .max = ENUM_MAX(s_usb_serial_choices), .def = 0, .choices = s_usb_serial_choices,
         .requires_cap = KVM_CAP_HID, .flags = KVM_SF_REBOOT,
         .labels = s_usb_serial_labels,
@@ -1820,7 +1819,7 @@ static const kvm_setting_t s_settings[] = {
 
     /* ---- system --------------------------------------------------------- */
     {
-        .key = "usb_name", .section = "system", .group = "Seen by the target", .type = KVM_VT_ENUM,
+        .key = "usb_name", .section = "usb", .group = "Names", .type = KVM_VT_ENUM,
         .title = "USB name on the target",
         .help = "What the target's device list calls this device. \"Plain\": Generic USB "
                 "Device, USB Disk, USB Speaker. \"Custom\": names and USB IDs of your own. "
@@ -1829,7 +1828,7 @@ static const kvm_setting_t s_settings[] = {
         .requires_cap = KVM_CAP_HID, .flags = KVM_SF_REBOOT, .labels = s_usbname_labels,
     },
     {
-        .key = "usb_mfr", .section = "system", .group = "Seen by the target", .type = KVM_VT_STR,
+        .key = "usb_mfr", .section = "usb", .group = "Names", .type = KVM_VT_STR,
         .title = "USB manufacturer",
         .help = "Up to 32 plain Latin characters. The virtual drive shows the first 8. "
                 "Empty: ESP-KVM.",
@@ -1837,7 +1836,7 @@ static const kvm_setting_t s_settings[] = {
         .visible_key = "usb_name", .visible_val = 2,
     },
     {
-        .key = "usb_product", .section = "system", .group = "Seen by the target", .type = KVM_VT_STR,
+        .key = "usb_product", .section = "usb", .group = "Names", .type = KVM_VT_STR,
         .title = "USB product",
         .help = "Up to 32 plain Latin characters. The virtual drive shows the first 16. "
                 "Empty: ESP-KVM.",
@@ -1845,14 +1844,14 @@ static const kvm_setting_t s_settings[] = {
         .visible_key = "usb_name", .visible_val = 2,
     },
     {
-        .key = "usb_sn", .section = "system", .group = "Seen by the target", .type = KVM_VT_STR,
+        .key = "usb_sn", .section = "usb", .group = "Names", .type = KVM_VT_STR,
         .title = "USB serial number",
         .help = "Empty: made from the device's MAC address, so it differs between devices.",
         .def_str = "", .max_len = 32, .requires_cap = KVM_CAP_HID, .flags = KVM_SF_REBOOT,
         .visible_key = "usb_name", .visible_val = 2,
     },
     {
-        .key = "usb_vid", .section = "system", .group = "Seen by the target", .type = KVM_VT_STR,
+        .key = "usb_vid", .section = "usb", .group = "Names", .type = KVM_VT_STR,
         .title = "USB vendor ID",
         .help = "4 hex digits. 303A is Espressif's. ESP-KVM Tools on the "
                 "target finds the device by these IDs, so with other IDs it does not see it. "
@@ -1861,7 +1860,7 @@ static const kvm_setting_t s_settings[] = {
         .visible_key = "usb_name", .visible_val = 2,
     },
     {
-        .key = "usb_pid", .section = "system", .group = "Seen by the target", .type = KVM_VT_STR,
+        .key = "usb_pid", .section = "usb", .group = "Names", .type = KVM_VT_STR,
         .title = "USB product ID",
         .help = "4 hex digits. Empty: one of 4012, 4013, 4032 or 4033, by the serial port "
                 "and speaker settings. A set ID stays the same when those change, and "
@@ -2001,6 +2000,16 @@ static const kvm_setting_t s_settings[] = {
                 "mouse at an edge (after a moment while you have control), the small tab "
                 "at the top, or a tap of the right Ctrl key on its own, and go again a few "
                 "seconds after you leave them.",
+        .def = 1, .requires_cap = -1,
+        .flags = KVM_SF_PROFILE,
+    },
+    {
+        .key = "ui_fs_rotate", .section = "ui", .group = "Full screen", .type = KVM_VT_BOOL,
+        .title = "Full screen when the phone turns sideways",
+        .help = "Turn the phone on its side and the console goes full screen, as on video "
+                "sites. Turn it upright and it comes back. Some browsers want a tap first, "
+                "then the first tap after turning does it. iPhone Safari has no full screen "
+                "for pages.",
         .def = 1, .requires_cap = -1,
         .flags = KVM_SF_PROFILE,
     },
@@ -2209,6 +2218,7 @@ static const kvm_section_t s_sections[] = {
     {"video", "Video", "The picture, and what is recorded from it."},
     {"audio", "Audio", "The target's sound, on three wires from the capture board."},
     {"input", "Input", "Keyboard and pointer, as the target sees them."},
+    {"usb", "USB", "What the target finds on its USB cable, and what fits on the port."},
     {"storage", "Virtual media", "The microSD card and what is offered to the target."},
     {"power", "Power", "ATX wiring, Wake-on-LAN, HDMI-CEC and the serial console."},
     {"buttons", "Buttons", "Push buttons wired to the device, and what a press or a hold of each does."},

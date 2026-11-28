@@ -27,6 +27,12 @@
 static const char *TAG = "audio";
 
 #define MAX_READERS 4
+/* One DMA buffer is one block: 5 ms at 32 kHz, the lowest rate, so never
+ * longer than the 5 ms the resampler takes. The size stays the same at every
+ * rate, so a new rate needs a new clock, not new buffers. 8 x 1280 bytes is a
+ * 27 ms ring at 48 kHz: the task runs at priority 19 and reads within 10 ms.
+ * Every byte here is main SRAM that other tasks' stacks then miss. */
+#define DMA_FRAMES 160
 #define DMA_BUFFERS 8
 #define STAMPS 16
 #define TASK_STACK 4096
@@ -69,10 +75,15 @@ static bool s_enabled;
 static bool s_usb;
 static uint64_t s_usb_index;
 static int s_bclk = -1, s_ws = -1, s_din = -1;
-static volatile bool s_reopen;
+static bool s_applied; /* kvm_audio_apply has run: s_enabled means something */
 
-/* Task-only, apart from the ISR fields under s_isr_mu. */
+/* Task-only, apart from the ISR fields under s_isr_mu. The channel and its
+ * 10 KB of DMA buffers are made at boot, before the network takes internal
+ * DMA RAM in small pieces, and kept; with nobody listening it is only stopped.
+ * Made later, on a busy board, it found no room and failed every 2 s. */
 static i2s_chan_handle_t s_rx;
+static bool s_rx_on; /* enabled and receiving */
+static int s_rx_pins[3] = {-1, -1, -1};
 static uint32_t s_rate;
 static uint32_t s_block_frames;
 static uint64_t s_dma_index; /* ISR */
@@ -129,9 +140,12 @@ static void rx_close(void)
     if (!s_rx) {
         return;
     }
-    (void)i2s_channel_disable(s_rx);
+    if (s_rx_on) {
+        (void)i2s_channel_disable(s_rx);
+    }
     (void)i2s_del_channel(s_rx);
     s_rx = NULL;
+    s_rx_on = false;
     s_rate = 0;
     portENTER_CRITICAL(&s_isr_mu);
     s_st.running = false;
@@ -153,15 +167,41 @@ static esp_err_t rx_restart(void)
     s_last_isr_us = 0;
     portEXIT_CRITICAL(&s_isr_mu);
     s_last_read_us = 0;
-    return i2s_channel_enable(s_rx);
+    s_rx_on = i2s_channel_enable(s_rx) == ESP_OK;
+    return s_rx_on ? ESP_OK : ESP_FAIL;
+}
+
+/* Keep the channel and its buffers, stop the interrupts. */
+static void rx_stop(void)
+{
+    if (!s_rx_on) {
+        return;
+    }
+    (void)i2s_channel_disable(s_rx);
+    s_rx_on = false;
+    portENTER_CRITICAL(&s_isr_mu);
+    s_st.running = false;
+    portEXIT_CRITICAL(&s_isr_mu);
+}
+
+static i2s_std_clk_config_t rx_clock(uint32_t rate)
+{
+    i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(rate);
+#if CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+    /* Before rev 3 there is no 160 MHz PLL for I2S and the default is the
+     * 40 MHz crystal: at 48 kHz the slave wants an internal clock of 24.6 MHz
+     * and a source twice that. Nothing else here uses the APLL. */
+    clk.clk_src = I2S_CLK_SRC_APLL;
+#endif
+    return clk;
 }
 
 static esp_err_t rx_open(uint32_t rate, int bclk, int ws, int din)
 {
-    s_block_frames = rate / 200u;
+    s_block_frames = DMA_FRAMES;
     i2s_chan_config_t ch = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_SLAVE);
     ch.dma_desc_num = DMA_BUFFERS;
-    ch.dma_frame_num = s_block_frames; /* one interrupt, one stamp per block */
+    ch.dma_frame_num = DMA_FRAMES; /* one interrupt, one stamp per block */
     esp_err_t err = i2s_new_channel(&ch, NULL, &s_rx);
     if (err != ESP_OK) {
         s_rx = NULL;
@@ -169,35 +209,49 @@ static esp_err_t rx_open(uint32_t rate, int bclk, int ws, int din)
     }
     /* In slave mode the rate only sizes the internal clock that samples BCLK. */
     i2s_std_config_t cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate),
+        .clk_cfg = rx_clock(rate),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SLOT_BITS, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = bclk, .ws = ws, .dout = I2S_GPIO_UNUSED, .din = din},
     };
-#if CONFIG_ESP32P4_SELECTS_REV_LESS_V3
-    /* Before rev 3 there is no 160 MHz PLL for I2S and the default is the
-     * 40 MHz crystal: at 48 kHz the slave wants an internal clock of 24.6 MHz
-     * and a source twice that. Nothing else here uses the APLL. */
-    cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
-#endif
     err = i2s_channel_init_std_mode(s_rx, &cfg);
     if (err == ESP_OK) {
         const i2s_event_callbacks_t cb = {.on_recv = on_recv, .on_recv_q_ovf = on_overflow};
         err = i2s_channel_register_event_callback(s_rx, &cb, NULL);
-    }
-    if (err == ESP_OK) {
-        err = rx_restart();
     }
     if (err != ESP_OK) {
         (void)i2s_del_channel(s_rx);
         s_rx = NULL;
         return err;
     }
+    s_rx_on = false;
     s_rate = rate;
+    s_rx_pins[0] = bclk;
+    s_rx_pins[1] = ws;
+    s_rx_pins[2] = din;
     portENTER_CRITICAL(&s_isr_mu);
-    s_st.running = true;
     s_st.rate = rate;
     portEXIT_CRITICAL(&s_isr_mu);
-    ESP_LOGI(TAG, "receiver open: %lu Hz, BCLK %d, WS %d, DATA %d", (unsigned long)rate, bclk, ws, din);
+    ESP_LOGI(TAG, "receiver ready: %lu Hz, BCLK %d, WS %d, DATA %d", (unsigned long)rate, bclk, ws, din);
+    return ESP_OK;
+}
+
+/* A new source rate: the same buffers, another clock. */
+static esp_err_t rx_set_rate(uint32_t rate)
+{
+    if (rate == s_rate) {
+        return ESP_OK;
+    }
+    rx_stop();
+    const i2s_std_clk_config_t clk = rx_clock(rate);
+    const esp_err_t err = i2s_channel_reconfig_std_clock(s_rx, &clk);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_rate = rate;
+    portENTER_CRITICAL(&s_isr_mu);
+    s_st.rate = rate;
+    portEXIT_CRITICAL(&s_isr_mu);
+    ESP_LOGI(TAG, "receiver at %lu Hz", (unsigned long)rate);
     return ESP_OK;
 }
 
@@ -266,9 +320,8 @@ static bool take_block(void)
     if (err != ESP_OK || got != want || !stamped || overrun) {
         /* The data and its stamp no longer pair up; start both over. */
         (void)i2s_channel_disable(s_rx);
-        if (rx_restart() != ESP_OK) {
-            rx_close();
-        }
+        s_rx_on = false;
+        (void)rx_restart();
         return false;
     }
 
@@ -341,7 +394,7 @@ static void usb_step(bool on)
     }
 }
 
-static bool wanted(int *bclk, int *ws, int *din)
+static bool wanted(bool *enabled, int *bclk, int *ws, int *din)
 {
     xSemaphoreTake(s_mu, portMAX_DELAY);
     bool any = false;
@@ -351,6 +404,7 @@ static bool wanted(int *bclk, int *ws, int *din)
     *bclk = s_bclk;
     *ws = s_ws;
     *din = s_din;
+    *enabled = s_enabled;
     const bool on = s_enabled && any;
     xSemaphoreGive(s_mu);
     return on;
@@ -360,6 +414,7 @@ static void audio_task(void *arg)
 {
     (void)arg;
     bool bridge_seen = false;
+    unsigned open_fails = 0;
     for (;;) {
         /* Capture finds the bridge in its own time; whether it has sound
          * changes what the capability says. */
@@ -368,28 +423,49 @@ static void audio_task(void *arg)
             kvm_audio_apply();
         }
         int bclk, ws, din;
-        const bool on = wanted(&bclk, &ws, &din);
+        bool enabled;
+        const bool on = wanted(&enabled, &bclk, &ws, &din);
         if (s_usb) {
             rx_close();
             usb_step(on);
             continue;
         }
+        /* Freed only when sound is off for good: switched off, no pins, or a
+         * bridge with no I2S. Other pins need a new channel. */
+        const bool same_pins = s_rx_pins[0] == bclk && s_rx_pins[1] == ws && s_rx_pins[2] == din;
+        if (s_rx && s_applied && (!enabled || !same_pins)) {
+            rx_close();
+        }
         kvm_video_status_t vs;
         capture_status_get(&vs);
         const uint32_t rate = on && rate_supported(vs.audio_hz) ? vs.audio_hz : 0;
-        if (rate == 0 || s_reopen || rate != s_rate) {
-            rx_close();
-            s_reopen = false;
-        }
         if (rate == 0) {
+            rx_stop();
             (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
             continue;
         }
-        if (!s_rx && rx_open(rate, bclk, ws, din) != ESP_OK) {
-            ESP_LOGW(TAG, "receiver did not open at %lu Hz", (unsigned long)rate);
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
+        if (s_rx && rx_set_rate(rate) != ESP_OK) {
+            rx_close();
+        }
+        if (!s_rx) {
+            if (rx_open(rate, bclk, ws, din) != ESP_OK) {
+                /* Not every 2 s for ever: each try logs its own errors. */
+                if (open_fails++ == 0) {
+                    ESP_LOGW(TAG, "receiver did not open at %lu Hz: no DMA memory", (unsigned long)rate);
+                }
+                const uint32_t wait_ms = open_fails < 5 ? 2000u : 60000u;
+                (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
+                continue;
+            }
+            open_fails = 0;
+        }
+        if (!s_rx_on && rx_restart() != ESP_OK) {
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
             continue;
         }
+        portENTER_CRITICAL(&s_isr_mu);
+        s_st.running = true;
+        portEXIT_CRITICAL(&s_isr_mu);
         (void)take_block();
     }
 }
@@ -406,6 +482,17 @@ esp_err_t kvm_audio_init(void)
         return ESP_ERR_NO_MEM;
     }
     s_usb = kvm_setting_bool("aud_usb");
+    if (!s_usb && kvm_setting_bool("aud_enable")) {
+        /* Take the DMA buffers now, at 48 kHz, the usual HDMI rate; the task
+         * owns the channel from here on. */
+        const int bclk = (int)kvm_setting_int("aud_bclk");
+        const int ws = (int)kvm_setting_int("aud_ws");
+        const int din = (int)kvm_setting_int("aud_din");
+        if (bclk >= 0 && ws >= 0 && din >= 0 && bclk != ws && bclk != din && ws != din &&
+            rx_open(48000, bclk, ws, din) != ESP_OK) {
+            ESP_LOGW(TAG, "receiver: no DMA memory at boot");
+        }
+    }
     /* Stack in PSRAM: the task never runs with the flash cache off. */
     if (xTaskCreateWithCaps(audio_task, "audio", TASK_STACK, NULL, TASK_PRIO, &s_task,
                             MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -437,8 +524,8 @@ void kvm_audio_apply(void)
     s_bclk = bclk;
     s_ws = ws;
     s_din = din;
+    s_applied = true;
     xSemaphoreGive(s_mu);
-    s_reopen = true;
     xTaskNotifyGive(s_task);
 
     /* Like ATX: available means wired; switched off is the setting's own. */

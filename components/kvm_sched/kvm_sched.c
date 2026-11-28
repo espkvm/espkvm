@@ -31,6 +31,7 @@
 #include "sdkconfig.h"
 #include "runbook.h"
 #include "sched_cron.h"
+#include "kvm_task.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -369,7 +370,7 @@ void kvm_sched_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     kvm_cap_report(KVM_CAP_SCHED, true, NULL);
-    if (xTaskCreate(task, "sched", TASK_STACK, NULL, TASK_PRIO, NULL) != pdPASS) {
+    if (kvm_task_create_quiet(task, "sched", TASK_STACK, NULL, TASK_PRIO, NULL) != pdPASS) {
         ESP_LOGE(TAG, "could not start the scheduler task");
     }
 }

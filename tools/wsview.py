@@ -1,12 +1,12 @@
 """Hold a /video WebSocket open so the device counts a viewer and encodes."""
 import base64, http.cookiejar, json, os, socket, ssl, sys, time, urllib.request
 
-HOST = "10.42.0.93"
+HOST = os.environ.get("ESPKVM_HOST", "espkvm.local")
 
 def login():
     ctx = ssl._create_unverified_context()
     req = urllib.request.Request(f"https://{HOST}/api/v1/auth/login",
-        data=json.dumps({"user": "admin", "password": "espkvm-admin"}).encode(),
+        data=json.dumps({"user": "admin", "password": os.environ["ESPKVM_PASSWORD"]}).encode(),
         headers={"Content-Type": "application/json"})
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),

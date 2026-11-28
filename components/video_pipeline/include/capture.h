@@ -194,6 +194,14 @@ i2c_master_bus_handle_t capture_i2c_bus(void);
 /** The HDMI bridge once capture has it running, NULL before (or with no chip). */
 const kvm_bridge_t *capture_bridge(void);
 
+/**
+ * Hold the bridge for a few register accesses from outside capture (CEC).
+ * The I2C bus lock has no priority inheritance, this mutex does: a capture
+ * task waiting here lifts the holder instead of timing out behind it.
+ */
+bool capture_bridge_lock(uint32_t timeout_ms);
+void capture_bridge_unlock(void);
+
 #ifdef __cplusplus
 }
 #endif

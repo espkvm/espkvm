@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "esp_http_server.h"
+#include "esp_https_server.h"
 #include "esp_transport.h"
 
 /** {"error": message} with @p status, e.g. "409 Conflict". */
@@ -31,6 +32,11 @@ const httpd_uri_t *push_api_routes(size_t *count);
 esp_err_t web_async_begin(httpd_req_t *req, httpd_req_t **out);
 esp_err_t web_async_complete(httpd_req_t *req);
 void web_mem_guard_start(void);
+
+/* tls_guard.c: the HTTPS server's certificate and session callbacks, which
+ * also meter time spent in full handshakes. */
+int web_tls_hello_cb(mbedtls_ssl_context *ssl);
+void web_tls_session_cb(esp_https_server_user_cb_arg_t *arg);
 /** Socket @p fd has just sent or received something. */
 void web_io_note(int fd);
 /** Socket @p fd is closed: its number may come back as a new connection. */
@@ -51,6 +57,9 @@ const httpd_uri_t *serial_api_routes(size_t *count);
 const httpd_uri_t *redfish_api_routes(size_t *count);
 /* tools_api.c: ESP-KVM Tools on the target. */
 const httpd_uri_t *tools_api_routes(size_t *count);
+
+/* usb_api.c: the USB functions and what fits on the port. */
+const httpd_uri_t *usb_api_routes(size_t *count);
 /**
  * A TLS transport for esp_http_client_config_t.transport that offers only
  * ChaCha20-Poly1305. AES-GCM goes to the hardware AES, which needs internal RAM

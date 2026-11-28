@@ -216,20 +216,30 @@ static const capture_codec_t *codec_wanted(void)
  */
 static const capture_codec_t *codec_switch(const capture_codec_t *from, const capture_codec_t *to)
 {
+    const int64_t t0 = esp_timer_get_time();
+    int64_t t_quiesce = t0, t_close = t0;
     if (from) {
         /* A viewer sending a large frame over a slow link can hold a slot for
          * seconds. Waiting beats freeing memory out from under it. */
         if (!video_frame_quiesce(5000)) {
             return from;
         }
+        t_quiesce = esp_timer_get_time();
         from->close();
         if (from == capture_codec_h264()) {
             /* The dashcam only runs on H.264; its ring is dead weight now and
              * sits in the space the next codec wants. */
             (void)capture_release_memory(false);
         }
+        t_close = esp_timer_get_time();
     }
     esp_err_t err = to->open();
+    const int64_t t_open = esp_timer_get_time();
+    if (t_open - t0 > 2000000) {
+        ESP_LOGW(CAPTURE_LOG_TAG, "codec switch %s -> %s took %lld ms (wait %lld, close %lld, open %lld)",
+                 from ? from->name : "none", to->name, (t_open - t0) / 1000, (t_quiesce - t0) / 1000,
+                 (t_close - t_quiesce) / 1000, (t_open - t_close) / 1000);
+    }
     if (err == ESP_OK) {
         ESP_LOGI(CAPTURE_LOG_TAG, "codec: %s", to->name);
         return to;

@@ -18,6 +18,7 @@
 #include "nvs_flash.h"
 #include "pin_conflict.h"
 #include "settings_priv.h"
+#include "usb_budget.h"
 
 static const char *TAG = "kvm_cfg";
 
@@ -874,6 +875,53 @@ static esp_err_t check_pins(const cJSON *root, char *err, size_t err_len)
     return ESP_ERR_INVALID_ARG;
 }
 
+/** @p key's value once @p root is applied; 0 for a key this table lacks. */
+static int32_t resulting_by_key(const cJSON *root, const char *key)
+{
+    const int idx = find_index(key);
+    return idx < 0 ? 0 : resulting_int(root, (size_t)idx);
+}
+
+/*
+ * The USB functions must fit on the port: 7 IN endpoints and a 4 KB FIFO
+ * (usb_budget.h). Like the pins, only a request that changes one of them can
+ * be refused. USB screen sharing is not counted: it is not a setting, and it
+ * steps aside at start-up when the rest takes its endpoint.
+ */
+static esp_err_t check_usb(const cJSON *root, char *err, size_t err_len)
+{
+    static const char *const keys[] = {"usb_legacy", "usb_pad", "msc_enable", "usb_serial",
+                                       "aud_usb"};
+    bool changing = false;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        changing |= cJSON_GetObjectItemCaseSensitive(root, keys[i]) != NULL;
+    }
+    if (!changing) {
+        return ESP_OK;
+    }
+    lock();
+    const uint32_t fns = kvm_usb_fns_from_settings(
+        resulting_by_key(root, "usb_legacy"), resulting_by_key(root, "usb_pad"),
+        resulting_by_key(root, "msc_enable"), resulting_by_key(root, "usb_serial"),
+        resulting_by_key(root, "aud_usb"), false);
+    unlock();
+    kvm_usb_budget_t b;
+    kvm_usb_budget(fns, true, &b);
+    if (b.fits) {
+        return ESP_OK;
+    }
+    char msg[160];
+    snprintf(msg, sizeof(msg),
+             "Too many USB functions: they need %d of the port's %d endpoints and %d of its %d "
+             "bytes of USB memory. Turn off the gamepad, serial port, speaker or virtual media.",
+             b.in_used, b.in_max, 4 * b.fifo_used, 4 * b.fifo_max);
+    ESP_LOGW(TAG, "refused: %s", msg);
+    if (err && err_len) {
+        strlcpy(err, msg, err_len);
+    }
+    return ESP_ERR_INVALID_ARG;
+}
+
 esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
 {
     if (err && err_len) {
@@ -962,6 +1010,9 @@ esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
     }
 
     esp_err_t pin_err = check_pins(root, err, err_len);
+    if (pin_err == ESP_OK) {
+        pin_err = check_usb(root, err, err_len);
+    }
     if (pin_err != ESP_OK) {
         cJSON_Delete(root);
         return pin_err;

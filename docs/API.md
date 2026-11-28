@@ -70,6 +70,7 @@ be given a URL.
 | `POST /api/v1/system/update/rollback` | drop the update that is on trial and restart onto the old image |
 | `POST /api/v1/system/boot-slot` | boot the other slot on the next restart |
 | `POST /api/v1/system/restart` | restart, for settings that need one |
+| `GET /api/v1/usb` | the target's USB port: `inMax` IN endpoints and `memMax` bytes of USB memory, the `functions` in bit order with their IN and OUT endpoints (`eps`), the IN endpoints and bytes of every set of them (`sets`, indexed by the bit mask), the set on the cable since boot (`on`) and the ones left out for lack of room (`leftOut`) |
 | `GET /api/v1/system/usbprobe` | the target's USB enumeration fingerprint and the OS guessed from it |
 | `GET /api/v1/system/pinprobe?pins=19,20` | how fast each pin is switching, and the level it sat at. Only listens; `&test=<pin>` drives a 48 kHz square wave on a free pin to prove it counts |
 | `GET /api/v1/pins` | the board's expansion header, and which GPIOs it leaves free |

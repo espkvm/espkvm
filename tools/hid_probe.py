@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Exercise the ESP-KVM control channel without a browser.
 
-    python3 tools/hid_probe.py 10.42.0.151 status
-    python3 tools/hid_probe.py 10.42.0.151 corners
-    python3 tools/hid_probe.py 10.42.0.151 key 0x28        # Enter
-    python3 tools/hid_probe.py 10.42.0.151 abs 16383 16383 # centre of the screen
+    python3 tools/hid_probe.py espkvm.local status
+    python3 tools/hid_probe.py espkvm.local corners
+    python3 tools/hid_probe.py espkvm.local key 0x28        # Enter
+    python3 tools/hid_probe.py espkvm.local abs 16383 16383 # centre of the screen
 
 A browser makes a poor test instrument for HID: pointer lock, focus and the
 page's own coalescing all sit between the intent and the wire. This speaks
