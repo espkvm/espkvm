@@ -119,6 +119,10 @@ esp_err_t tc358743_reapply_csi_path_after_hdmi(tc358743_t *dev);
  */
 void tc358743_debug_bridge(tc358743_t *dev);
 
+/** What the chip says about its own CSI output, for the CSI timeout line:
+ *  "TxAct=1 WSync=0 Hlt=0 err=0x0000". */
+void tc358743_csi_tx_state(tc358743_t *dev, char *buf, size_t len);
+
 /** CONFCTL / CSI_ERR / AVI dump when P4 CSI times out (call from capture stall path). */
 void tc358743_debug_stall_extras(tc358743_t *dev);
 

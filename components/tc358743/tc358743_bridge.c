@@ -73,6 +73,11 @@ static void op_debug_stall_extras(void *dev)
     tc358743_debug_stall_extras((tc358743_t *)dev);
 }
 
+static void op_csi_tx_state(void *dev, char *buf, size_t len)
+{
+    tc358743_csi_tx_state((tc358743_t *)dev, buf, len);
+}
+
 static void op_remove(void *dev)
 {
     tc358743_remove((tc358743_t *)dev);
@@ -111,6 +116,7 @@ static const kvm_bridge_ops_t s_ops = {
     .debug_status = op_debug_status,
     .debug_bridge = op_debug_bridge,
     .debug_stall_extras = op_debug_stall_extras,
+    .csi_tx_state = op_csi_tx_state,
     .remove = op_remove,
     .cec_enable = op_cec_enable,
     .cec_transmit = op_cec_transmit,

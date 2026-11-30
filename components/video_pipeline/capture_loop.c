@@ -435,11 +435,15 @@ void capture_loop_run(capture_ctx_t *c)
                no lane stopped and no high-speed clock means nothing holds them. */
             capture_csi_link_t link;
             capture_hw_csi_link(&link);
+            /* and what the bridge says it sends: TxAct=1 with nothing on the
+               lanes points at the path between the chips */
+            char tx[64];
+            kvm_bridge_csi_tx_state(&c->bridge, tx, sizeof(tx));
             ESP_LOGW(CAPTURE_LOG_TAG,
                      "csi frame wait timeout (dma_done_irqs=%lu, clk_hs=%u, stop d0=%u d1=%u clk=%u, "
-                     "phy_err=0x%08" PRIx32 ")",
+                     "phy_err=0x%08" PRIx32 "%s%s)",
                      (unsigned long)c->csi_dma_done_irqs, link.clk_hs, link.stop_d0, link.stop_d1,
-                     link.stop_clk, link.phy_err);
+                     link.stop_clk, link.phy_err, tx[0] ? "; bridge " : "", tx);
 #if CONFIG_KVM_TC358743_ADV_DEBUG
             static uint32_t s_csi_timeout_logs;
             capture_debug_csi_timeout(c, capture_csi_bpp(), c->frame_bytes);

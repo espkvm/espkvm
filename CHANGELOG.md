@@ -15,6 +15,7 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 ### Changed
 
 - The device asks the target's USB port for 500 mA instead of 100 mA. Boards powered from that port, such as the JetKVM Mini, need more than 100 mA once video and the network run.
+- On a TC358743 board, the "csi frame wait timeout" line in the log also says what the HDMI chip reports about its own CSI output: whether it is sending (TxAct) and its CSI error bits. With nothing on the P4's lanes, TxAct=1 points at the ribbon or the capture board's wiring, TxAct=0 at the chip not starting. For [#95](https://github.com/espkvm/espkvm/issues/95).
 
 ### Fixed
 

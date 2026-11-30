@@ -508,8 +508,10 @@ jobs:
           [ -n "${boards}" ] || { echo "no board artefacts to publish"; exit 1; }
           echo "publishing: ${boards}"
           for board in ${boards}; do
-            bin="$(cd out && ls espkvm-*-"${board}".bin | grep -v -- '-merged')"
-            merged="$(cd out && ls espkvm-*-"${board}"-merged.bin)"
+            # Exact names: a glob on the board id also caught sparkfun-p4-poe for p4-poe.
+            bin="espkvm-${version}-${board}.bin"
+            merged="espkvm-${version}-${board}-merged.bin"
+            [ -f "out/${bin}" ] && [ -f "out/${merged}" ] || { echo "missing ${bin} or ${merged}"; exit 1; }
 
             mkdir -p "site/firmware/${board}"
             cp "out/${bin}" "site/firmware/${board}/"

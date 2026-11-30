@@ -133,6 +133,8 @@ typedef struct {
     void (*debug_status)(void *dev);
     void (*debug_bridge)(void *dev);
     void (*debug_stall_extras)(void *dev);
+    /** One short line on the chip's own CSI output, for the CSI timeout log. */
+    void (*csi_tx_state)(void *dev, char *buf, size_t len);
     void (*remove)(void *dev);
     /* HDMI-CEC, for a bridge that has a controller and a board that wires pin 13
      * to it. All three or none. */
@@ -287,6 +289,14 @@ static inline void kvm_bridge_debug_stall_extras(const kvm_bridge_t *b)
 {
     if (b->ops->debug_stall_extras) {
         b->ops->debug_stall_extras(b->dev);
+    }
+}
+/** Empty string when the bridge cannot say. */
+static inline void kvm_bridge_csi_tx_state(const kvm_bridge_t *b, char *buf, size_t len)
+{
+    buf[0] = '\0';
+    if (b->ops->csi_tx_state) {
+        b->ops->csi_tx_state(b->dev, buf, len);
     }
 }
 static inline bool kvm_bridge_has_cec(const kvm_bridge_t *b)

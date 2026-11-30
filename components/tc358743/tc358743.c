@@ -9,6 +9,7 @@
 
 #include "sdkconfig.h"
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1099,6 +1100,14 @@ void tc358743_debug_stall_extras(tc358743_t *d)
         }
     }
 #endif /* CONFIG_KVM_TC358743_ADV_DEBUG */
+}
+
+void tc358743_csi_tx_state(tc358743_t *d, char *buf, size_t len)
+{
+    const uint16_t st = rd16(d, CSI_STATUS);
+    const uint16_t err = rd16(d, CSI_ERR);
+    snprintf(buf, len, "TxAct=%u WSync=%u Hlt=%u err=0x%04x", (unsigned)((st >> 9) & 1u),
+             (unsigned)((st >> 10) & 1u), (unsigned)(st & 1u), (unsigned)err);
 }
 
 void tc358743_debug_bridge(tc358743_t *d)
