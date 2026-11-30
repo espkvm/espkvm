@@ -30,7 +30,7 @@
 
 #include "kvm_caps.h"
 #include "kvm_settings.h"
-#include "kvmsw_tesmart.h"
+#include "kvmsw_remote.h"
 
 static const char *TAG = "kvm_atx";
 
@@ -77,7 +77,9 @@ static volatile int s_sw_port;
 static volatile int s_sw_queued;
 static portMUX_TYPE s_sw_mux = portMUX_INITIALIZER_UNLOCKED;
 static int s_sw_mode;      /* kvmsw_mode as last applied */
-static int s_sw_net_ports; /* kvmsw_ports, for the network switch */
+static int s_sw_net_ports; /* kvmsw_ports, for a switch told by command */
+/* Modes 2 to 4: a switch told the machine by command (kvmsw_remote.c). */
+#define SW_REMOTE() (s_sw_mode >= 2 && s_sw_mode <= 4)
 
 /* The HDD LED blinks for each burst of disk work, far too briefly for a status
  * poll once a second to see the level. An edge interrupt notes when it last
@@ -294,7 +296,8 @@ esp_err_t kvm_atx_apply(void)
     const bool active_high = kvm_setting_bool("atx_active_high");
     const bool led_active_high = kvm_setting_bool("atx_led_ah");
 
-    /* 0 off, 1 a button on a GPIO, 2 a TESmart switch over the network. */
+    /* 0 off, 1 a button on a GPIO, 2 a TESmart switch over the network,
+       3 a switch on a serial port, 4 a hotkey on the keyboard. */
     const int sw_mode = (int)kvm_setting_int("kvmsw_mode");
     const int sw = sw_mode == 1 ? (int)kvm_setting_int("kvmsw_gpio") : -1;
     const int sw_led = (int)kvm_setting_int("kvmsw_led_gpio");
@@ -305,18 +308,37 @@ esp_err_t kvm_atx_apply(void)
     if (sw_ports < 2) {
         sw_ports = 2;
     }
-    /* "host" or "host:port"; TESmart's own port is 5000. */
-    char sw_host[64];
-    strlcpy(sw_host, kvm_setting_str("kvmsw_host"), sizeof(sw_host));
-    int sw_tport = 5000;
-    char *colon = strchr(sw_host, ':');
-    if (colon && colon == strrchr(sw_host, ':')) { /* one colon: a port, not IPv6 */
-        sw_tport = atoi(colon + 1);
-        *colon = '\0';
-    }
     s_sw_mode = sw_mode;
     s_sw_net_ports = sw_ports;
-    kvmsw_tesmart_apply(sw_mode == 2, sw_host, sw_tport, sw_ports);
+    if (sw_mode >= 2 && sw_mode <= 4) {
+        kvmsw_remote_cfg_t rc = {.ports = sw_ports};
+        if (sw_mode == 2) {
+            /* "host" or "host:port"; TESmart's own port is 5000. */
+            strlcpy(rc.host, kvm_setting_str("kvmsw_host"), sizeof(rc.host));
+            rc.port = 5000;
+            char *colon = strchr(rc.host, ':');
+            if (colon && colon == strrchr(rc.host, ':')) { /* one colon: a port, not IPv6 */
+                rc.port = atoi(colon + 1);
+                *colon = '\0';
+            }
+        } else if (sw_mode == 4) {
+            rc.keys = true;
+            strlcpy(rc.cmd, kvm_setting_str("kvmsw_keys"), sizeof(rc.cmd));
+        } else {
+            /* Must match s_baud_choices in kvm_settings_table.c. */
+            static const uint32_t bauds[] = {9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
+            const int b = (int)kvm_setting_int("kvmsw_baud");
+            rc.serial = true;
+            rc.tx = (int)kvm_setting_int("kvmsw_tx");
+            rc.rx = (int)kvm_setting_int("kvmsw_rx");
+            rc.baud = bauds[b >= 0 && b < (int)(sizeof(bauds) / sizeof(bauds[0])) ? b : 0];
+            rc.text = kvm_setting_int("kvmsw_proto") == 1;
+            strlcpy(rc.cmd, kvm_setting_str("kvmsw_cmd"), sizeof(rc.cmd));
+        }
+        kvmsw_remote_apply(&rc);
+    } else {
+        kvmsw_remote_apply(NULL);
+    }
 
     const bool pins_valid = pwr >= 0 && rst >= 0;
     const bool want_hw = want_enable && pins_valid;
@@ -482,9 +504,9 @@ void kvm_kvmsw_status(kvm_kvmsw_status_t *out)
     if (!s_cfg_mtx) {
         return;
     }
-    if (s_sw_mode == 2) {
+    if (SW_REMOTE()) {
         int m;
-        kvmsw_tesmart_status(&m, &out->busy, &out->error);
+        kvmsw_remote_status(&m, &out->busy, &out->error);
         out->enabled = true;
         out->ports = s_sw_net_ports;
         out->port = m;
@@ -506,11 +528,11 @@ esp_err_t kvm_kvmsw_select(int port)
     if (!s_cmd_q || !s_cfg_mtx) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_sw_mode == 2) {
+    if (SW_REMOTE()) {
         if (port < 0 || port >= s_sw_net_ports) {
             return ESP_ERR_INVALID_ARG;
         }
-        return kvmsw_tesmart_select(port);
+        return kvmsw_remote_select(port);
     }
     xSemaphoreTake(s_cfg_mtx, portMAX_DELAY);
     const bool on = s_cfg.sw_gpio >= 0;
@@ -542,6 +564,11 @@ esp_err_t kvm_kvmsw_select(int port)
     return ESP_OK;
 }
 
+void kvm_kvmsw_set_keys(bool (*fn)(const char *chords))
+{
+    kvmsw_remote_set_keys(fn);
+}
+
 esp_err_t kvm_kvmsw_next(void)
 {
     kvm_kvmsw_status_t st;
@@ -550,7 +577,7 @@ esp_err_t kvm_kvmsw_next(void)
         return ESP_ERR_INVALID_STATE;
     }
     int at;
-    if (s_sw_mode == 2) {
+    if (SW_REMOTE()) {
         at = st.port < 0 ? -1 : st.port; /* not known yet: the first machine */
     } else {
         taskENTER_CRITICAL(&s_sw_mux);

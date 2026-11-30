@@ -60,6 +60,14 @@ bool runbook_busy(void);
 void runbook_get_status(runbook_status_t *out);
 
 /**
+ * Press @p chords one after another, space between them: "scrolllock
+ * scrolllock 2" is a KVM switch's hotkey. A run of digits ("12") is pressed
+ * digit by digit. Blocks while it types. False when a runbook is typing, there
+ * is no USB target, or a chord does not parse (nothing is sent then).
+ */
+bool runbook_keys(const char *chords);
+
+/**
  * A number that changes whenever the state or the step does - for a poller
  * that wants to know "anything new?" without copying the status. Cheap, and
  * it holds nothing on the caller's stack, which matters on the timer task.

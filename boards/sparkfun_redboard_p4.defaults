@@ -1,0 +1,69 @@
+# SparkFun IoT RedBoard ESP32-P4 - what the PoE and Wi-Fi models share
+#
+# Build one of the two models on top of this:
+#   idf.py -B build.sparkfun_poe -D SDKCONFIG=build.sparkfun_poe/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/sparkfun_redboard_p4.defaults;boards/sparkfun_redboard_p4_poe.defaults" build
+#   idf.py -B build.sparkfun_wifi -D SDKCONFIG=build.sparkfun_wifi/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/sparkfun_redboard_p4.defaults;boards/sparkfun_redboard_p4_wifi.defaults" build
+#
+# An Arduino Uno-shaped board (2026-11). Read off SparkFun's open KiCad files
+# and their Arduino variants (github.com/sparkfun/SparkFun_IoT_RedBoard-ESP32-P4):
+#   Chip: ESP32-P4NRW32X, rev 3.x, 32 MB PSRAM, 16 MB flash.
+#   Camera: J5, a 22-pin 0.5 mm FPC in the Raspberry Pi 5 order (lanes 0/1 and
+#            the clock on 20-21/17-18/14-15, SDA 2, SCL 3, 3.3 V on 1 - counted
+#            from the other end to the Pi's own numbering). A Geekworm C790's
+#            22-pin ribbon plugs straight in. I2C on GPIO 26/27 with 2.2k
+#            pull-ups, shared with the Qwiic port and the MAX17048 gauge
+#            (0x36, no clash with the bridge). CAM_IO on GPIO 13 has a 10k
+#            pull-up only, so no reset is driven: the C790 resets itself.
+#   USB: two Type-C. "Serial/JTAG" is the P4's own USB-Serial-JTAG - power,
+#            flashing and the log. "OTG" is the high-speed port and goes to the
+#            target.
+#   microSD: 4-bit on 43/44/39-42, power through GPIO 45 (low = on), card
+#            detect on GPIO 47 (low = card in), pins on LDO_VO4.
+#   BOOT: GPIO 35, which is Ethernet TXD1 on the PoE model, as on the P4-ETH.
+#   Also on board: a WS2812 on GPIO 12, the gauge's alert on 46, the power
+#            source status on 48. No audio codec.
+#
+# NOT YET VERIFIED ON HARDWARE. Configured from the schematics and published so
+# owners can try it.
+
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_16mb.csv"
+
+# --- silicon revision -------------------------------------------------------
+# An NRW32X, so rev 3.x only: one image per model, no pre-3.0 twin.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+CONFIG_ESP32P4_REV_MIN_300=y
+# rev 3.x: in-package PSRAM at 250 MHz, faster H.264 (see funcev_p4.defaults).
+CONFIG_SPIRAM_SPEED_250M=y
+
+# --- console ----------------------------------------------------------------
+# The Serial/JTAG Type-C is the chip's own USB, not a UART bridge. UART0 (37/38)
+# goes out to the header as D0/D1.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# --- capture ----------------------------------------------------------------
+CONFIG_KVM_I2C_SDA_GPIO=26
+CONFIG_KVM_I2C_SCL_GPIO=27
+CONFIG_KVM_TC358743_RST_GPIO=-1
+
+# --- microSD ----------------------------------------------------------------
+CONFIG_KVM_SD_PWR_GPIO=45
+CONFIG_KVM_SD_CD_GPIO=47
+
+# --- add-ons: defaults moved off the board's own pins ------------------------
+# The stock display pins (20-22, 26, 33) are Ethernet and I2C here, and the
+# ATX ones (46, 47) the gauge alert and card detect. The header's SPI pins and
+# two free digital pins instead.
+CONFIG_KVM_DISP_SCLK_GPIO=9
+CONFIG_KVM_DISP_MOSI_GPIO=8
+CONFIG_KVM_DISP_CS_GPIO=7
+CONFIG_KVM_DISP_DC_GPIO=5
+CONFIG_KVM_DISP_RST_GPIO=6
+CONFIG_KVM_ATX_PWR_GPIO=2
+CONFIG_KVM_ATX_RST_GPIO=3
+# No codec on the board.
+CONFIG_KVM_ENABLE_SPEAKER=n
+
+CONFIG_KVM_BOARD_SPARKFUN_REDBOARD_P4=y

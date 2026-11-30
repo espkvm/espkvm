@@ -42,6 +42,9 @@ if [ "$what" = all ] || [ "$what" = host ]; then
     echo "== a cron schedule =="
     sh "$here/components/kvm_sched/test/run.sh"
     echo
+    echo "== a KVM switch's text command =="
+    sh "$here/components/kvm_atx/test/run.sh"
+    echo
     echo "== a Telegram reply =="
     sh "$here/components/kvm_notify/test/run.sh"
     echo

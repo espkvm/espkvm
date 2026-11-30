@@ -456,6 +456,57 @@ static const kvm_board_header_t s_headers[] = {
 #define BOARD_ID_BASE "p4-guition"
 #define BOARD_VERIFIED false
 
+#elif CONFIG_KVM_BOARD_SPARKFUN_REDBOARD_P4
+/*
+ * An Arduino Uno R3 footprint: four single rows. Read pin by pin off SparkFun's
+ * KiCad schematic (connectors.kicad_sch, J7-J10), which matches their Arduino
+ * variant. The board prints Arduino names, so those are the notes. Both models,
+ * PoE and Wi-Fi, share the header.
+ */
+static const kvm_board_pin_t s_sf_digital_lo[] = {
+    IO_NOTE(38, "D0, console UART RX"), IO_NOTE(37, "D1, console UART TX"),
+    IO_NOTE(11, "D2"), IO_NOTE(0, "D3"), IO_NOTE(1, "D4"), IO_NOTE(2, "D5"),
+    IO_NOTE(3, "D6"), IO_NOTE(4, "D7"),
+};
+_Static_assert(sizeof(s_sf_digital_lo) / sizeof(s_sf_digital_lo[0]) == 8,
+               "s_sf_digital_lo: the row must hold exactly 8 pins");
+static const kvm_board_pin_t s_sf_digital_hi[] = {
+    IO_NOTE(5, "D8"), IO_NOTE(6, "D9"), IO_NOTE(7, "D10, SPI CS"), IO_NOTE(8, "D11, SPI PICO"),
+    IO_NOTE(10, "D12, SPI POCI"), IO_NOTE(9, "D13, SPI SCK"), PWR("GND"), PWR("AREF 3V3"),
+    IO_NOTE(26, "SDA, also Qwiic and capture I2C"), IO_NOTE(27, "SCL, also Qwiic and capture I2C"),
+};
+_Static_assert(sizeof(s_sf_digital_hi) / sizeof(s_sf_digital_hi[0]) == 10,
+               "s_sf_digital_hi: the row must hold exactly 10 pins");
+static const kvm_board_pin_t s_sf_power[] = {
+    PWR("VIN"), PWR("GND"), PWR("GND"), PWR("5V"), PWR("3V3"), PWR("RST"), PWR("IOREF 3V3"),
+    PWR("LED DO"),
+};
+_Static_assert(sizeof(s_sf_power) / sizeof(s_sf_power[0]) == 8,
+               "s_sf_power: the row must hold exactly 8 pins");
+static const kvm_board_pin_t s_sf_analog[] = {
+    IO_NOTE(54, "A0"), IO_NOTE(53, "A1"), IO_NOTE(52, "A2"),
+    IO_NOTE(51, "A3"), IO_NOTE(50, "A4"), IO_NOTE(49, "A5"),
+};
+_Static_assert(sizeof(s_sf_analog) / sizeof(s_sf_analog[0]) == 6,
+               "s_sf_analog: the row must hold exactly 6 pins");
+static const kvm_board_header_t s_headers[] = {
+    {.name = "Digital 0-7", .rows = 8, .numbered = false, .left = s_sf_digital_lo, .right = NULL},
+    {.name = "Digital 8-13", .rows = 10, .numbered = false, .left = s_sf_digital_hi, .right = NULL},
+    {.name = "Power", .rows = 8, .numbered = false, .left = s_sf_power, .right = NULL},
+    {.name = "Analog", .rows = 6, .numbered = false, .left = s_sf_analog, .right = NULL},
+};
+#define BOARD_HAS_HEADERS 1
+/* Rev 3.x only, two models, each with its own image. */
+#if CONFIG_KVM_WIFI
+#define BOARD_NAME "SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)"
+#define BOARD_ID "sparkfun-p4-wifi"
+#else
+#define BOARD_NAME "SparkFun IoT RedBoard ESP32-P4 (PoE)"
+#define BOARD_ID "sparkfun-p4-poe"
+#endif
+#define BOARD_ID_BASE BOARD_ID
+#define BOARD_VERIFIED false
+
 #elif CONFIG_KVM_BOARD_JETKVM_MINI || CONFIG_KVM_BOARD_JETKVM_MINI_W
 /* A closed box: no expansion header comes out of it. Both are rev 3.x only. */
 #define BOARD_HAS_HEADERS 0

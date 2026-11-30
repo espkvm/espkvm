@@ -178,7 +178,9 @@ static const char *const s_btn_action_choices[] = {"nothing", "power", "power of
                                                    "display on/off", "power on over USB",
                                                    "menu on the screen", "next machine"};
 /* Read by the console only; how long its vibration tick lasts on a phone. */
-static const char *const s_kvmsw_mode_choices[] = {"off", "button", "tesmart"};
+static const char *const s_kvmsw_mode_choices[] = {"off", "button", "tesmart", "serial", "hotkey"};
+static const char *const s_kvmsw_proto_choices[] = {"tesmart", "text"};
+static const char *const s_kvmsw_proto_labels[] = {"TESmart", "Text command"};
 static const char *const s_haptic_choices[] = {"light", "medium", "strong"};
 static const char *const s_touch_kbd_choices[] = {"console", "phone"};
 static const char *const s_netmode_choices[] = {"ethernet", "wifi", "ap", "auto"};
@@ -1011,14 +1013,18 @@ static const kvm_setting_t s_settings[] = {
     },
 
     /* A KVM switch in front of several machines: its select button on a GPIO,
-     * or a TESmart switch over the network. See kvm_atx.h. */
+     * a TESmart switch over the network, a switch on a serial port, or a
+     * hotkey typed on the keyboard. See kvm_atx.h. */
     {
         .key = "kvmsw_mode", .section = "power", .group = "KVM switch", .type = KVM_VT_ENUM,
         .title = "KVM switch",
         .help = "A KVM switch between this device and several machines, so the console's "
                 "Power menu lists them. \"button\": a GPIO wired to the switch's select "
                 "button, each press moves it to the next machine. \"tesmart\": a TESmart "
-                "switch told the machine over the network, no wires.",
+                "switch told the machine over the network, no wires. \"serial\": a switch "
+                "with a serial control port (RS-232), told the machine over two wires. "
+                "\"hotkey\": the device types the switch's own hotkey, for a switch with "
+                "neither.",
         .min = 0, .max = ENUM_MAX(s_kvmsw_mode_choices), .def = 0,
         .choices = s_kvmsw_mode_choices, .requires_cap = -1,
     },
@@ -1038,6 +1044,61 @@ static const kvm_setting_t s_settings[] = {
                 "on a network you trust.",
         .def_str = "192.168.1.10", .max_len = 63, .requires_cap = -1,
         .visible_key = "kvmsw_mode", .visible_val = 2,
+    },
+    {
+        .key = "kvmsw_proto", .section = "power", .group = "KVM switch", .type = KVM_VT_ENUM,
+        .title = "Switch commands",
+        .help = "What the switch understands on its serial port. \"TESmart\": TESmart's "
+                "6-byte commands, and the device can ask it which machine is on. \"Text "
+                "command\": the command below, for any other switch.",
+        .min = 0, .max = ENUM_MAX(s_kvmsw_proto_choices), .def = 0,
+        .choices = s_kvmsw_proto_choices, .labels = s_kvmsw_proto_labels, .requires_cap = KVM_CAP_GPIO,
+        .visible_key = "kvmsw_mode", .visible_val = 3,
+    },
+    {
+        .key = "kvmsw_cmd", .section = "power", .group = "KVM switch", .type = KVM_VT_STR,
+        .title = "Select command",
+        .help = "What to send to pick a machine, from the switch's manual. {n} is the "
+                "machine from 1, {nn} the same in two digits (01), {n0} from 0. \\r and \\n "
+                "are the line ending, \\xHH any byte. For example: sw i{nn}\\r",
+        .def_str = "", .max_len = 95, .requires_cap = KVM_CAP_GPIO, .flags = KVM_SF_ASCII,
+        .visible_key = "kvmsw_proto", .visible_val = 1,
+    },
+    {
+        .key = "kvmsw_keys", .section = "power", .group = "KVM switch", .type = KVM_VT_STR,
+        .title = "Switch hotkey",
+        .help = "The keys that pick a machine, from the switch's manual, pressed one after "
+                "another. {n} is the machine from 1. Keys go by name (scrolllock, ctrl, "
+                "f1, enter) and a chord joins them with +, for example ctrl+alt+{n}. Some "
+                "switches only listen to a real keyboard on their console port.",
+        .def_str = "scrolllock scrolllock {n}", .max_len = 95, .requires_cap = -1,
+        .flags = KVM_SF_ASCII,
+        .visible_key = "kvmsw_mode", .visible_val = 4,
+    },
+    {
+        .key = "kvmsw_tx", .section = "power", .group = "KVM switch", .type = KVM_VT_INT,
+        .title = "TX pin (to the switch's RX)",
+        .help = "The GPIO this device sends on. An RS-232 port (9-pin, +-12 V) needs a "
+                "MAX3232 module in between, or it damages the pin. -1 until you pick one.",
+        .min = -1, .max = 54, .def = -1, .requires_cap = KVM_CAP_GPIO, .flags = KVM_SF_PIN,
+        .visible_key = "kvmsw_mode", .visible_val = 3,
+    },
+    {
+        .key = "kvmsw_rx", .section = "power", .group = "KVM switch", .type = KVM_VT_INT,
+        .title = "RX pin (from the switch's TX)",
+        .help = "Optional. With it the device reads which machine a TESmart switch is on, "
+                "also after a press on the switch itself. -1 if not wired.",
+        .min = -1, .max = 54, .def = -1, .requires_cap = KVM_CAP_GPIO, .flags = KVM_SF_PIN,
+        .visible_key = "kvmsw_mode", .visible_val = 3,
+    },
+    {
+        .key = "kvmsw_baud", .section = "power", .group = "KVM switch", .type = KVM_VT_ENUM,
+        .title = "Speed (baud)",
+        .help = "The switch's serial speed, from its manual. TESmart uses 9600. Always 8 "
+                "data bits, no parity, one stop bit.",
+        .min = 0, .max = ENUM_MAX(s_baud_choices), .def = 0, .choices = s_baud_choices,
+        .requires_cap = KVM_CAP_GPIO,
+        .visible_key = "kvmsw_mode", .visible_val = 3,
     },
     {
         .key = "kvmsw_direct", .section = "power", .group = "KVM switch", .type = KVM_VT_BOOL,

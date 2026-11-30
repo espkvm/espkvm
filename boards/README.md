@@ -283,6 +283,34 @@ Three things specific to it:
 
 No `-rev3` twin: the module's lid reads ESP32P4NRW32, without the X.
 
+### SparkFun IoT RedBoard ESP32-P4, PoE and Wi-Fi (chip rev 3.x, 16 MB flash)
+
+```
+idf.py -B build.sparkfun_poe \
+  -D SDKCONFIG=build.sparkfun_poe/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/sparkfun_redboard_p4.defaults;boards/sparkfun_redboard_p4_poe.defaults" \
+  build
+```
+
+For the Wi-Fi model, `sparkfun_redboard_p4_wifi.defaults` in place of the PoE
+one. An Arduino Uno-shaped board with an ESP32-P4NRW32X, 32 MB PSRAM, a 22-pin
+camera FPC in the Pi 5 order (the C790's 22-pin ribbon fits), microSD and the
+OTG-HS on its own Type-C. Every pin is read off SparkFun's KiCad files. Two
+things differ from other boards:
+
+- **The PoE model's PHY has no clock.** The P4 makes the 50 MHz on GPIO 23 and
+  the board loops it back to GPIO 32. `KVM_ETH_RMII_CLK_OUT_GPIO` says so. The
+  rest of the RMII pins are its own too: MDC 22, MDIO 21, reset 20, PHY
+  address 0.
+- **The Wi-Fi model's C5 enable is inverted.** It goes through a transistor
+  from GPIO 20, so high holds the C5 in reset. esp-hosted only drives an
+  active-low reset, so its reset pin is -1 and `KVM_WIFI_CP_RESET_HIGH_GPIO`
+  pulses GPIO 20 instead. The C5 is on SDIO CLK 16, CMD 17, D0 15, D1 14,
+  D2 19, D3 18.
+
+Capture I2C is 26/27, shared with the Qwiic port. The console is the chip's own
+USB-Serial-JTAG on the Type-C marked Serial/JTAG.
+
 ## JetKVM Mini and Mini W (ESP32-P4X, rev 3.x; 16 MB flash) - first version
 
 ```

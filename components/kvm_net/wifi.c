@@ -632,6 +632,24 @@ static void sdio_add_internal_pullups(void)
 #endif
 }
 
+/* A co-processor whose enable goes through a transistor (high = in reset).
+ * esp-hosted would drive it low and then high, which leaves it held, so its
+ * reset pin is -1 on such a board and the pulse is done here instead. */
+static void coproc_reset_inverted(void)
+{
+#if defined(CONFIG_KVM_WIFI_CP_RESET_HIGH_GPIO) && CONFIG_KVM_WIFI_CP_RESET_HIGH_GPIO >= 0
+    const gpio_num_t pin = (gpio_num_t)CONFIG_KVM_WIFI_CP_RESET_HIGH_GPIO;
+    gpio_reset_pin(pin);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+    gpio_set_level(pin, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    gpio_set_level(pin, 0);
+    /* The same settle time esp-hosted gives its own reset. */
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_ESP_HOSTED_HOST_CP_RESET_SETTLE_MS));
+    ESP_LOGI(TAG, "co-processor reset on GPIO %d (inverted)", (int)pin);
+#endif
+}
+
 /*
  * Bring the co-processor and the WiFi driver up. Needs the co-processor's SD
  * slot, so where the card shares it the caller has already unmounted the card.
@@ -644,6 +662,7 @@ static esp_err_t coproc_wifi_up(void)
      * opens the transport, esp_hosted_connect_to_slave completes the handshake with the
      * C6 (older versions did both from esp_hosted_init). */
     sdio_add_internal_pullups();
+    coproc_reset_inverted();
     kvm_storage_set_other_slot_busy(true); /* no microSD speed probes from here on */
     int herr = esp_hosted_init();
     if (herr == 0) {

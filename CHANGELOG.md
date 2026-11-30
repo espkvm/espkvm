@@ -4,6 +4,16 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- A KVM switch over a serial port. Settings > Power > KVM switch, "serial": two wires and a MAX3232 module to a switch's RS-232 control port. It sends TESmart's commands, and with RX wired reads which machine the switch is on. Any other switch gets a text command copied from its manual, with {n} for the machine, such as `sw i{nn}\r`. The serial console keeps its own port. Asked for in [#107](https://github.com/orgs/espkvm/discussions/107).
+- A KVM switch with no control port. Settings > Power > KVM switch, "hotkey": the device types the switch's own hotkey, Scroll Lock twice and the machine's number by default. Some switches only listen to a plain keyboard, so it may not work with every one. Asked for in [#107](https://github.com/orgs/espkvm/discussions/107).
+- Images for the SparkFun IoT RedBoard ESP32-P4, both models: PoE and Wi-Fi. Rev 3.x, the C790's 22-pin ribbon plugs straight in. Read off SparkFun's open schematics and not run on a board yet. If you have one, say how it went.
+
+### Fixed
+
+- The device restarted every half a minute when the dashcam saved a clip from memory, for example after the screen stayed one colour for 30 s. The task that watches for such events ran out of stack while it wrote the clip's first file. Seen on an M5Stack PoE-P4.
+
 ## [0.93.0] - 2026-11-28
 
 ### Added

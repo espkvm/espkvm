@@ -77,6 +77,12 @@ bool rb_parse(const char *src, rb_script_t *out, char *err, size_t err_cap);
  */
 bool rb_ascii_usage(char c, uint8_t *usage, bool *shift);
 
+/**
+ * One chord, "ctrl+alt+f2" or "scrolllock", to modifier bits and a usage, as
+ * a `key` step reads it. False for an unknown key or an empty chord.
+ */
+bool rb_chord(const char *chord, uint8_t *mod, uint8_t *code);
+
 /** The verb a step was written with: "key", "wait", ... */
 const char *rb_kind_name(rb_kind_t kind);
 

@@ -206,21 +206,32 @@ A KVM switch between the device and several machines: the machines' HDMI and
 USB go into the switch, and the switch's HDMI output and one of its USB ports go
 to the device. Use a USB port of the switch's hub, not its keyboard/mouse port:
 the virtual drive does not pass through that one. The console's Power menu then
-lists the machines by name. Two ways to drive the switch, `kvmsw_mode`:
+lists the machines by name. Four ways to drive the switch, `kvmsw_mode`:
 
 - `button`: a GPIO wired to the switch's select button. Each press moves it to
   the next machine. For a switch with one button that steps through them all.
 - `tesmart`: a TESmart switch with a LAN port, told the machine over the
   network. No wires, so it works on boards with no free pins, such as the
   JetKVM Mini.
+- `serial`: a switch with a serial control port (RS-232), told the machine
+  over two wires. TESmart's commands, or a text command of your own for any
+  other switch.
+- `hotkey`: the device types the switch's own hotkey, such as Scroll Lock
+  twice and the machine's number. No wires, for a switch with neither.
 
 Settings -> Power -> KVM switch:
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `kvmsw_mode` | off, button or tesmart | off |
+| `kvmsw_mode` | off, button, tesmart, serial or hotkey | off |
 | `kvmsw_gpio` | button: the pin wired to the switch's select button | -1 (none) |
 | `kvmsw_host` | tesmart: the switch's address, with `:port` if not 5000 | 192.168.1.10 |
+| `kvmsw_proto` | serial: TESmart's commands or a text command | TESmart |
+| `kvmsw_cmd` | serial, text: the select command | empty |
+| `kvmsw_tx` | serial: the pin to the switch's RX | -1 (none) |
+| `kvmsw_rx` | serial: the pin from the switch's TX, optional | -1 (none) |
+| `kvmsw_baud` | serial: the speed | 9600 |
+| `kvmsw_keys` | hotkey: the keys that pick a machine | `scrolllock scrolllock {n}` |
 | `kvmsw_direct` | Wired straight to the button, not through an optocoupler | on |
 | `kvmsw_ports` | How many machines the switch has, 2 to 16 | 2 |
 | `kvmsw_names` | Names for the console, split by commas | empty |
@@ -258,6 +269,43 @@ shows in the console too. A new switch is at 192.168.1.10. Give it an address on
 your network with TESmart's tool, or put the device on its subnet. The switch has
 no password: anyone who reaches port 5000 can switch it, so keep it on a network
 you trust.
+
+## A serial control port
+
+Many rack switches have an RS-232 port for control. Its signals are +-12 V, so it goes through a MAX3232 module: the
+module's TTL side to the device (VCC to 3.3 V, GND, TX to `kvmsw_tx`, RX to
+`kvmsw_rx`), its RS-232 side to the switch. Wiring a GPIO straight to an
+RS-232 pin damages it. A switch with a 3.3 V TTL header goes straight in.
+
+With `kvmsw_proto` on TESmart the device sends the same 6 bytes as over the
+network, at 9600 baud on TESmart's switches. With RX wired it also asks which
+machine is picked, so a change from the switch's own buttons shows up. Without
+RX the console shows the machine it last asked for.
+
+For any other switch pick "Text command" and copy the select command from its
+manual into `kvmsw_cmd`. `{n}` is the machine from 1, `{nn}` the same in two
+digits, `{n0}` from 0. `\r` and `\n` are the line ending, `\xHH` is any byte.
+For a switch that wants `sw i02` and Enter to pick the second machine, that is
+`sw i{nn}\r`. Text commands are send-only: the console shows the machine it
+last asked for.
+
+The serial console has a port of its own, so both can be used at once.
+
+## A hotkey
+
+Most cheap switches have no control port but take a hotkey from the keyboard.
+Copy it from the manual into `kvmsw_keys`: key names one after another, `{n}`
+for the machine from 1, and `+` for keys held together. Scroll Lock twice and
+the number is `scrolllock scrolllock {n}`, Ctrl, Alt and the number is
+`ctrl+alt+{n}`. Names are the ones runbooks use: letters, digits, `f1` to `f12`,
+`enter`, `esc`, `tab`, `space`, `capslock`, `scrolllock`, `pause`, `ctrl`,
+`shift`, `alt`, `win` and the arrows.
+
+Many switches read hotkeys only on their keyboard port, so the device's USB goes
+there instead of the hub port, and the virtual drive does not pass through. Some
+switches also only listen to a plain keyboard, and the device is a keyboard,
+mouse and disk in one. Those will not react at all. The console shows the
+machine it last asked for.
 
 Buttons on the box, schedules, the menu on the screen and MQTT have a "next
 machine" action too, and `POST /api/v1/power/switch` does it from a script.

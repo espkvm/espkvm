@@ -717,6 +717,11 @@ bool rb_parse(const char *src, rb_script_t *out, char *err, size_t err_cap)
     return parse_native(src, out, err, err_cap);
 }
 
+bool rb_chord(const char *chord, uint8_t *mod, uint8_t *code)
+{
+    return parse_combo(chord, mod, code, NULL, 0, 0);
+}
+
 bool rb_ascii_usage(char c, uint8_t *usage, bool *shift)
 {
     *shift = false;

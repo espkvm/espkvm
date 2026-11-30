@@ -377,8 +377,18 @@ esp_err_t ethernet_init(void)
 
     eth_esp32_emac_config_t emac_config = ETH_ESP32_EMAC_DEFAULT_CONFIG();
     emac_config.interface = EMAC_DATA_INTERFACE_RMII;
+#if defined(CONFIG_KVM_ETH_RMII_CLK_OUT_GPIO) && CONFIG_KVM_ETH_RMII_CLK_OUT_GPIO >= 0 && !SOC_EMAC_RMII_CLK_OUT_INTERNAL_LOOPBACK
+    /* No clock of the board's own for the PHY: the P4 makes the 50 MHz on one
+       pin and a trace brings it back to the clock input, as on the SparkFun
+       RedBoard. */
+    emac_config.clock_config.rmii.clock_mode = EMAC_CLK_OUT;
+    emac_config.clock_config.rmii.clock_gpio = CONFIG_KVM_ETH_RMII_CLK_OUT_GPIO;
+    emac_config.clock_config_out_in.rmii.clock_mode = EMAC_CLK_EXT_IN;
+    emac_config.clock_config_out_in.rmii.clock_gpio = CONFIG_KVM_ETH_RMII_CLK_GPIO;
+#else
     emac_config.clock_config.rmii.clock_mode = EMAC_CLK_EXT_IN;
     emac_config.clock_config.rmii.clock_gpio = CONFIG_KVM_ETH_RMII_CLK_GPIO;
+#endif
 #if SOC_EMAC_USE_MULTI_IO_MUX
     emac_config.emac_dataif_gpio.rmii.tx_en_num = CONFIG_KVM_ETH_RMII_TX_EN_GPIO;
     emac_config.emac_dataif_gpio.rmii.txd0_num = CONFIG_KVM_ETH_RMII_TXD0_GPIO;

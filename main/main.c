@@ -822,6 +822,8 @@ void app_main(void)
     if (hid_err != ESP_OK) {
         kvm_cap_report(KVM_CAP_RUNBOOK, false, "no USB stack");
     }
+    /* A KVM switch with only a hotkey is told the machine on this keyboard. */
+    kvm_kvmsw_set_keys(runbook_keys);
     /* The scheduler fires runbooks and power actions on a clock it sets itself. */
     kvm_sched_init();
     kvm_button_init();

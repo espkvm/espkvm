@@ -39,6 +39,7 @@ static const kvm_board_reserved_t s_reserved[] = {
     {CONFIG_KVM_BRIDGE_INT_GPIO, "Capture interrupt"},
 #if CONFIG_KVM_ETH_ENABLE
     {CONFIG_KVM_ETH_RMII_CLK_GPIO, "Ethernet REFCLK"},
+    {CONFIG_KVM_ETH_RMII_CLK_OUT_GPIO, "Ethernet REFCLK out"},
     {CONFIG_KVM_ETH_RMII_TX_EN_GPIO, "Ethernet TX_EN"},
     {CONFIG_KVM_ETH_RMII_TXD0_GPIO, "Ethernet TXD0"},
     {CONFIG_KVM_ETH_RMII_TXD1_GPIO, "Ethernet TXD1"},
@@ -68,6 +69,7 @@ static const kvm_board_reserved_t s_reserved[] = {
     {CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D2, "WiFi co-processor D2"},
     {CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D3, "WiFi co-processor D3"},
     {CONFIG_ESP_HOSTED_HOST_RESET_GPIO, "WiFi co-processor reset"},
+    {CONFIG_KVM_WIFI_CP_RESET_HIGH_GPIO, "WiFi co-processor reset"},
 #if CONFIG_KVM_BOARD_WAVESHARE_WIFI6_DEVKIT || CONFIG_KVM_BOARD_WAVESHARE_WIFI6 || \
     CONFIG_KVM_BOARD_FIREBEETLE2_P4 || CONFIG_KVM_BOARD_WAVESHARE_MODULE_DEVKIT || \
     CONFIG_KVM_BOARD_VIEWE_P4_PI || CONFIG_KVM_BOARD_WAVESHARE_NANO_WIFI6_DB || \

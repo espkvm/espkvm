@@ -184,6 +184,16 @@ jobs:
           - id: viewe-p4-pi
             build_dir: build.viewe
             sdkconfig_defaults: sdkconfig.defaults;boards/viewe_p4_pi.defaults
+          # SparkFun IoT RedBoard ESP32-P4 - Uno-shaped, rev 3.x, a 22-pin
+          # camera FPC and the OTG-HS on its own Type-C. Two models: PoE (the
+          # P4 makes the PHY's clock) and Wi-Fi (C5 over SDIO). Read off
+          # SparkFun's KiCad files; not run on one yet.
+          - id: sparkfun-p4-poe
+            build_dir: build.sparkfun_poe
+            sdkconfig_defaults: sdkconfig.defaults;boards/sparkfun_redboard_p4.defaults;boards/sparkfun_redboard_p4_poe.defaults
+          - id: sparkfun-p4-wifi
+            build_dir: build.sparkfun_wifi
+            sdkconfig_defaults: sdkconfig.defaults;boards/sparkfun_redboard_p4.defaults;boards/sparkfun_redboard_p4_wifi.defaults
           # Waveshare ESP32-P4-WIFI6 - no Ethernet; ESP32-C6 SDIO WiFi and a
           # setup hotspot are the only management link.
           - id: p4-wifi6

@@ -83,7 +83,7 @@ Useful for what it does today, and honest about the rest.
 | Notifications to Telegram, ntfy, a webhook or the browser, with a screenshot | works |
 | Power, reset and Wake-on-LAN, the power and disk lights | works; power needs an optocoupler or a relay |
 | Redfish for server tools such as redfishtool and OpenStack Ironic: power and booting an image at a URL | new, off by default |
-| A KVM switch in front of several machines, picked from the console | new; one GPIO to the switch's button, or a TESmart switch over the network |
+| A KVM switch in front of several machines, picked from the console | new; one GPIO to the switch's button, a TESmart switch over the network, any switch with a serial control port, or a typed hotkey |
 | HDMI-CEC remote | works; on TC358743 boards |
 | A gamepad for a console | works on a Switch |
 | Device profiles: pointer, gamepad and video settings for each target | new, the device picks one from HDMI-CEC or the USB guess |
@@ -153,6 +153,8 @@ The M5Stack Unit PoE-P4 takes its own [Add-on Display In](https://shop.m5stack.c
 | [Waveshare ESP32-P4-WIFI6-DB](https://espkvm.io/boards/p4-wifi6-db/) | 5 GHz Wi-Fi only | 3.x | tested |
 | [VIEWE ESP32-P4-Pi](https://espkvm.io/boards/viewe-p4-pi/) | Ethernet, Wi-Fi | 1.x | untested |
 | [M5Stack Unit PoE-P4X](https://espkvm.io/boards/m5-poe-p4x/) | Ethernet with PoE | 3.x | untested |
+| [SparkFun IoT RedBoard ESP32-P4 (PoE)](https://espkvm.io/boards/sparkfun-p4-poe/) | Ethernet with PoE | 3.x | untested |
+| [SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)](https://espkvm.io/boards/sparkfun-p4-wifi/) | 5 GHz Wi-Fi only | 3.x | untested |
 | [JetKVM Mini](https://espkvm.io/boards/jetkvm-mini/) | Ethernet | 3.x | tested; a finished box, capture built in |
 | [JetKVM Mini W](https://espkvm.io/boards/jetkvm-mini-w/) | 5 GHz Wi-Fi only | 3.x | untested; the Mini with Wi-Fi |
 

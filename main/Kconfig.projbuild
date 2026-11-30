@@ -350,6 +350,8 @@ menu "ESP-KVM"
                 bool "Espressif ESP32-P4 Function EV"
             config KVM_BOARD_M5_POE_P4
                 bool "M5Stack Unit PoE-P4"
+            config KVM_BOARD_SPARKFUN_REDBOARD_P4
+                bool "SparkFun IoT RedBoard ESP32-P4"
             config KVM_BOARD_JETKVM_MINI
                 bool "JetKVM Mini (Ethernet)"
             config KVM_BOARD_JETKVM_MINI_W
@@ -567,6 +569,7 @@ menu "ESP-KVM"
             # same design), the VIEWE P4-Pi core and the NANO-WIFI6-DB.
             default y if KVM_BOARD_WAVESHARE_MODULE_DEVKIT || KVM_BOARD_WAVESHARE_WIFI6_DEVKIT
             default y if KVM_BOARD_VIEWE_P4_PI || KVM_BOARD_WAVESHARE_NANO_WIFI6_DB
+            # SparkFun RedBoard: 10k on all six lines (R7-R12), so none needed.
             default n
             help
                 SDIO needs its lines pulled up, and Espressif ask for 10k on CMD
@@ -604,6 +607,16 @@ menu "ESP-KVM"
             default 50 if IDF_TARGET_ESP32P4
             default 0
             depends on KVM_ETH_ENABLE
+
+        config KVM_ETH_RMII_CLK_OUT_GPIO
+            int "RMII REFCLK made by the P4 (-1 if the PHY side has a clock)"
+            range -1 ENV_GPIO_RANGE_MAX
+            default -1
+            depends on KVM_ETH_ENABLE
+            help
+                For a board with no 50 MHz clock for the PHY: the P4 makes it
+                on this pin (23 or 39) and the board loops it back to the
+                REFCLK input above. -1 when the clock comes from outside.
 
         config KVM_ETH_RMII_TX_EN_GPIO
             int "RMII TX_EN"
@@ -685,6 +698,17 @@ menu "ESP-KVM"
                 has none, so this stays off by default and is set in a board
                 overlay. Ethernet remains the primary link; WiFi is the fallback.
                 Enabling it pulls in the esp_wifi_remote and esp_hosted components.
+
+        config KVM_WIFI_CP_RESET_HIGH_GPIO
+            int "Co-processor reset through an inverter (-1 if none)"
+            range -1 ENV_GPIO_RANGE_MAX
+            default -1
+            depends on KVM_WIFI
+            help
+                For a board whose co-processor enable is driven through a
+                transistor, so high holds it in reset: the SparkFun RedBoard.
+                esp-hosted only knows an active-low reset, so its own reset pin
+                is set to -1 and this pin is pulsed before it starts.
 
         config KVM_WIFI_COPROC_UPDATE
             bool "Carry a Wi-Fi co-processor image and offer to install it"

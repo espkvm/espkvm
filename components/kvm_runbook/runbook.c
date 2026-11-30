@@ -349,6 +349,63 @@ static char *load_script(const char *name)
     return script;
 }
 
+/* A switch reads its hotkey off a keyboard it polls itself, slower than a
+   computer does, so its keys are held and spaced longer than CHORD_MS. */
+#define HOTKEY_MS 100
+#define HOTKEY_MAX 16
+
+bool runbook_keys(const char *chords)
+{
+    uint8_t mods[HOTKEY_MAX], codes[HOTKEY_MAX];
+    int n = 0;
+    /* All parsed first: half a hotkey would leave the switch waiting for the rest. */
+    for (const char *p = chords; *p;) {
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        size_t len = strcspn(p, " \t");
+        if (!len) {
+            break;
+        }
+        char tok[32];
+        if (len >= sizeof(tok)) {
+            return false;
+        }
+        memcpy(tok, p, len);
+        tok[len] = '\0';
+        p += len;
+        const bool digits = strspn(tok, "0123456789") == len;
+        for (size_t i = 0; i < (digits ? len : 1); i++) {
+            char one[2] = {tok[i], '\0'};
+            if (n == HOTKEY_MAX || !rb_chord(digits ? one : tok, &mods[n], &codes[n])) {
+                return false;
+            }
+            n++;
+        }
+    }
+    if (!n || !s_lock || !usb_hid_ready()) {
+        return false;
+    }
+    /* Claimed like a run, so its keys and a runbook's never mix. */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool busy = s_running;
+    s_running = true;
+    xSemaphoreGive(s_lock);
+    if (busy) {
+        return false;
+    }
+    const uint8_t up[6] = {0};
+    for (int i = 0; i < n; i++) {
+        const uint8_t down[6] = {codes[i], 0, 0, 0, 0, 0};
+        usb_hid_keyboard(mods[i], down);
+        vTaskDelay(pdMS_TO_TICKS(HOTKEY_MS));
+        usb_hid_keyboard(0, up);
+        vTaskDelay(pdMS_TO_TICKS(HOTKEY_MS));
+    }
+    s_running = false;
+    return true;
+}
+
 void runbook_init(void)
 {
     s_lock = xSemaphoreCreateMutex();

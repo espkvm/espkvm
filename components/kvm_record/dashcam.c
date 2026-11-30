@@ -137,7 +137,10 @@ static void poll_task(void *arg)
         }
 
         uint32_t seq = 0;
-        char phrase[SCREENTEXT_ALERT_MAX];
+        /* The big ones are static: this task is the only one here, and saving
+           a clip below goes deep (FAT on the card, printf), so its stack
+           overflowed on a screen that stayed one colour. */
+        static char phrase[SCREENTEXT_ALERT_MAX];
         const bool alerting = screentext_alert_get(phrase, sizeof(phrase), &seq);
         if (seq != alert_seen) {
             alert_seen = seq;
@@ -148,7 +151,7 @@ static void poll_task(void *arg)
             }
         }
 
-        kvm_video_status_t v;
+        static kvm_video_status_t v;
         capture_status_get(&v);
         /* A black screen is a monitor going to sleep, not news; a coloured one
          * (a stop screen) is. */
@@ -160,7 +163,7 @@ static void poll_task(void *arg)
 
         /* Screen areas set to keep a clip. */
         static uint32_t area_seen[REGION_MAX + 1];
-        kvm_region_status_t areas[REGION_MAX];
+        static kvm_region_status_t areas[REGION_MAX];
         const int na = kvm_regions_list(areas, REGION_MAX);
         for (int i = 0; i < na; i++) {
             const kvm_region_status_t *a = &areas[i];
@@ -494,7 +497,7 @@ void kvm_record_dashcam_init(void)
     record_set_finished_cb(on_finished);
     (void)kvm_settings_subscribe(on_setting, NULL);
     apply_setting();
-    if (xTaskCreate(poll_task, "dashcam", 3072, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS) {
+    if (xTaskCreate(poll_task, "dashcam", 4096, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS) {
         ESP_LOGE(TAG, "could not start");
     }
 }

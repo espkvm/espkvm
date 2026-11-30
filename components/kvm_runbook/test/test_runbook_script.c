@@ -178,6 +178,15 @@ int main(void)
     CHECK(!rb_parse("hdmi key", &s, err, sizeof(err)) && strstr(err, "hdmi wants") != NULL);
     CHECK(!rb_parse("hdmi reboot", &s, err, sizeof(err)) && strstr(err, "hdmi wants") != NULL);
 
+    /* One chord on its own, as a KVM switch's hotkey uses it. */
+    uint8_t mod, code;
+    CHECK(rb_chord("scrolllock", &mod, &code) && mod == 0 && code == 0x47);
+    CHECK(rb_chord("Ctrl+Alt+2", &mod, &code) && mod == 0x05 && code == 0x1f);
+    CHECK(rb_chord("ctrl", &mod, &code) && mod == 0x01 && code == 0);
+    CHECK(!rb_chord("scrollock", &mod, &code));
+    CHECK(!rb_chord("", &mod, &code));
+    CHECK(!rb_chord("a+b", &mod, &code));
+
     printf(g_fail ? "%d FAILED\n" : "runbook script: all checks passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

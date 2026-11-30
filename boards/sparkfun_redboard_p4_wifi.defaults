@@ -1,0 +1,29 @@
+# SparkFun IoT RedBoard ESP32-P4, Wi-Fi model (DEV-30909)
+#
+# On top of boards/sparkfun_redboard_p4.defaults. No Ethernet. Dual-band Wi-Fi
+# from an ESP32-C5-WROOM-1 over 4-bit SDIO: CLK 16, CMD 17, D0 15, D1 14,
+# D2 19, D3 18, each with a 10k pull-up on the board (R7-R12). The C5's enable
+# goes through a transistor (Q4) from GPIO 20, so high holds it in reset.
+# esp-hosted only drives an active-low reset, so its reset pin is -1 and the
+# firmware pulses GPIO 20 itself (KVM_WIFI_CP_RESET_HIGH_GPIO). SparkFun's
+# Arduino variant does the same.
+
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/sparkfun-p4-wifi/manifest.json"
+
+CONFIG_KVM_ETH_ENABLE=n
+CONFIG_KVM_WIFI=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
+CONFIG_SLAVE_IDF_TARGET_ESP32C5=y
+CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5=y
+CONFIG_ESP_HOSTED_SDIO_SLOT_1=y
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CMD=17
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CLK=16
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D0=15
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D1=14
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D2=19
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D3=18
+CONFIG_ESP_HOSTED_HOST_RESET_GPIO=-1
+CONFIG_KVM_WIFI_CP_RESET_HIGH_GPIO=20
+# SDIO transport buffers in PSRAM: internal RAM runs out under a large upload.
+CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
+CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n

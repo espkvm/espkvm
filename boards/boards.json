@@ -9,6 +9,8 @@
   { "id": "p4-wifi6-db", "label": "Waveshare ESP32-P4-WIFI6-DB",     "image": "docs/board-wifi6-db.webp" },
   { "id": "funcev-c5",  "label": "Espressif ESP32-P4X-C5 Function EV", "image": "docs/board-funcev-c5.webp", "untested": true },
   { "id": "p4-nano-wifi6-db", "label": "Waveshare ESP32-P4-NANO-WIFI6-DB", "image": "docs/board-nano-wifi6-db.webp" },
+  { "id": "sparkfun-p4-poe", "label": "SparkFun IoT RedBoard ESP32-P4 (PoE)", "untested": true },
+  { "id": "sparkfun-p4-wifi", "label": "SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)", "untested": true },
   { "id": "viewe-p4-pi", "label": "VIEWE ESP32-P4-Pi",             "image": "docs/board-viewe-p4-pi.webp", "untested": true },
   { "id": "p4-guition", "label": "Guition ESP32-P4-M3-Dev",            "image": "docs/board-guition.webp" },
   { "id": "firebeetle2-p4", "label": "DFRobot FireBeetle 2 ESP32-P4", "image": "docs/board-firebeetle2.webp" },

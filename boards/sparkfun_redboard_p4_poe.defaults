@@ -1,0 +1,24 @@
+# SparkFun IoT RedBoard ESP32-P4, PoE model (DEV-30910)
+#
+# On top of boards/sparkfun_redboard_p4.defaults. 100M Ethernet on a TI
+# DP83825I, strapped for RMII slave mode at PHY address 0, and an 802.3af PoE
+# module. The PHY has no crystal: the P4 makes the 50 MHz on GPIO 23 and the
+# board loops it back to GPIO 32, the clock input (SparkFun's Arduino variant
+# and their patch to the Ethernet library say the same).
+#   MDC 22, MDIO 21, PHY reset 20, TX_EN 33, TXD0 34, TXD1 35, CRS_DV 28,
+#   RXD0 29, RXD1 30. No Wi-Fi.
+
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/sparkfun-p4-poe/manifest.json"
+
+CONFIG_KVM_ETH_RMII_CLK_GPIO=32
+CONFIG_KVM_ETH_RMII_CLK_OUT_GPIO=23
+CONFIG_KVM_ETH_RMII_TX_EN_GPIO=33
+CONFIG_KVM_ETH_RMII_TXD0_GPIO=34
+CONFIG_KVM_ETH_RMII_TXD1_GPIO=35
+CONFIG_KVM_ETH_RMII_CRS_DV_GPIO=28
+CONFIG_KVM_ETH_RMII_RXD0_GPIO=29
+CONFIG_KVM_ETH_RMII_RXD1_GPIO=30
+CONFIG_KVM_ETH_MDC_GPIO=22
+CONFIG_KVM_ETH_MDIO_GPIO=21
+CONFIG_KVM_ETH_PHY_RST_GPIO=20
+CONFIG_KVM_ETH_PHY_ADDR=0

@@ -59,14 +59,16 @@ esp_err_t kvm_atx_reset(void);
  * wired to the switch's own select button: each press moves it to the next
  * machine, the device counts the presses to know where it is, and an optional
  * LED input on the first machine's light puts it right after a press by hand.
- * Or a TESmart switch, told the machine over the network (kvmsw_tesmart.c).
+ * Or a switch told the machine by command: a TESmart over the network, any
+ * switch with a serial control port, or a hotkey typed on the device's own
+ * keyboard (kvmsw_remote.c).
  */
 typedef struct {
-    bool enabled; /**< A switch is set up: a button on a GPIO, or TESmart over the network. */
+    bool enabled; /**< A switch is set up: a button on a GPIO, or a command switch. */
     int ports;    /**< How many machines the switch has, 2 to 16. */
-    int port;     /**< The machine selected now, 0-based; -1 while a network switch has not answered. */
+    int port;     /**< The machine selected now, 0-based; -1 while a command switch has not said or been told. */
     bool busy;    /**< Presses or a command are queued or running. */
-    bool error;   /**< A network switch did not answer the last command. */
+    bool error;   /**< A command switch did not take the last command. */
 } kvm_kvmsw_status_t;
 
 void kvm_kvmsw_status(kvm_kvmsw_status_t *out);
@@ -76,6 +78,9 @@ esp_err_t kvm_kvmsw_select(int port);
 
 /** One press: the next machine. */
 esp_err_t kvm_kvmsw_next(void);
+
+/** Who types a switch's hotkey (runbook_keys), set once at boot. */
+void kvm_kvmsw_set_keys(bool (*fn)(const char *chords));
 
 #ifdef __cplusplus
 }
