@@ -365,7 +365,7 @@ static const tusb_desc_device_t k_pad_device_desc = {
 /* A placeholder header: wTotalLength and bNumInterfaces are patched in once the
  * enabled blocks are known. */
 static const uint8_t k_cfg_header[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, CFG_DESC_MAX, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, CFG_DESC_MAX, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 500),
 };
 /*
  * interface, string index, protocol, report descriptor length, endpoint, size, interval.

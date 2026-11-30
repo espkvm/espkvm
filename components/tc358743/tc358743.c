@@ -302,6 +302,7 @@ struct tc358743 {
     bool i2c_ok; /* tracks I2C health so a wedged bus is logged once, not per-register */
     uint32_t i2c_fails; /* failed transfers, so a reading can tell it is not real */
     bool analog_on; /* ANA_CTL set since HDMI mode was last seen */
+    uint8_t cec_la; /* CEC logical address while CEC is on */
 };
 
 /* Largest single register write: the 128-byte EDID block plus the 2-byte address. */
@@ -955,11 +956,46 @@ static void fit_fifo_level(tc358743_t *d, uint16_t hact, uint16_t htotal, uint16
     }
 }
 
+/*
+ * A chip that went through a reset of its own (a dip in its supply, a glitch on
+ * RESETN) answers again with its reset values: no EDID, HPD low, CSI off. The
+ * source then sees no monitor and nothing here would set the chip up again, so
+ * the picture stays gone until a restart. FIFOCTL is always written by setup and
+ * never holds its reset value after it, so a mismatch means the setup is gone.
+ */
+static bool lost_setup(tc358743_t *d)
+{
+    if (d->fifo_set == 0) {
+        return false; /* not set up yet */
+    }
+    const uint32_t fails = d->i2c_fails;
+    const uint16_t level = rd16(d, FIFOCTL);
+    return d->i2c_fails == fails && level != d->fifo_set;
+}
+
+static void restore_setup(tc358743_t *d)
+{
+    ESP_LOGW(TAG, "the chip lost its setup (reset?) - setting it up again");
+    const bool uyvy = d->csi_uyvy422;
+    tc358743_init_streaming(d);
+    tc358743_set_csi_uyvy422(d, uyvy);
+    if (s_cec_on) {
+        tc358743_cec_enable(d, true, d->cec_la);
+    }
+    tc358743_enable_hdmi_output(d);
+}
+
 esp_err_t tc358743_get_timings(tc358743_t *d, tc358743_timings_t *out)
 {
     ESP_RETURN_ON_FALSE(d && out, ESP_ERR_INVALID_ARG, TAG, "args");
 
     memset(out, 0, sizeof(*out));
+    if (lost_setup(d)) {
+        /* No reading this time: the source sees a monitor plugged in again and
+         * the caller sees the signal come back as after any loss. */
+        restore_setup(d);
+        return ESP_OK;
+    }
     const uint32_t fails = d->i2c_fails;
     out->hact = tc358743_read_hact_vact_htotal(d, &out->vact, &out->htotal, &out->vtotal);
 
@@ -1162,6 +1198,7 @@ esp_err_t tc358743_cec_enable(tc358743_t *d, bool on, uint8_t logical_addr)
         return ESP_OK;
     }
     s_cec_on = true;
+    d->cec_la = logical_addr;
     wr16_and_or(d, SYSCTL, (uint16_t)~MASK_CECRST, 0);
     /* Let the CEC events into INTSTATUS: that is the "something new" flag.
      * CECRSTAT/CECTSTAT keep their last value and cannot tell old from new. */
