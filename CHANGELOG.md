@@ -4,6 +4,10 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- On a tailnet with more than 16 machines, the device kept 16 of them and the log said "Peer table full (16 slots), cannot add ..." for the others. An online machine takes the place of an offline one, so with up to 16 online that only filled the log, but with more than 16 online at once the device turned the extra ones away every time, and they could not reach the console over Tailscale. The device now keeps up to 64. The Tailscale table that grows with that number (pings waiting for an answer) moved from the chip's internal memory to PSRAM, so the extra machines are paid for from PSRAM.
+
 ## [0.94.0] - 2026-11-30
 
 ### Added

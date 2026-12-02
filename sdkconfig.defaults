@@ -212,6 +212,15 @@ CONFIG_MBEDTLS_CHACHAPOLY_C=y
 # over esp-hosted those frames did not reach a peer on the same Wi-Fi.
 CONFIG_ML_UDP_TOS=0
 
+# Tailscale peers the device keeps, online or not (microlink's default is 16).
+# A machine that comes online while every slot holds an online peer, or one
+# with a WireGuard session, gets no slot each time the control server sends
+# it, so it cannot reach the console. An offline peer without a session gives
+# up its slot to an online one, so offline machines mostly fill the log. Each
+# slot is about 1.5 KB (the peer, its WireGuard peer and its DISCO probes),
+# allocated from PSRAM: 64 is the most microlink allows.
+CONFIG_ML_MAX_PEERS=64
+
 # See both sides of a target going to sleep: the bus falling quiet and coming
 # back are the first two questions when a keyboard dies after a wake.
 CONFIG_TINYUSB_SUSPEND_CALLBACK=y
