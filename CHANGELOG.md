@@ -4,6 +4,14 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Images for two Waveshare display boards: the ESP32-P4-WIFI6-Touch-LCD-7B (rev 3.x, Wi-Fi) and the Touch-LCD-4B (rev 1.x or 3.x, Wi-Fi, Ethernet on its pin header). A 15-pin capture ribbon plugs straight in. Read off Waveshare's schematics and not run on a board yet. The screens are not used yet.
+
+### Changed
+
+- JetKVM Mini W: tested. A user runs it over Wi-Fi with the picture, keyboard, mouse, buttons and screen working ([#109](https://github.com/orgs/espkvm/discussions/109)).
+
 ### Fixed
 
 - On a tailnet with more than 16 machines, the device kept 16 of them and the log said "Peer table full (16 slots), cannot add ..." for the others. An online machine takes the place of an offline one, so with up to 16 online that only filled the log, but with more than 16 online at once the device turned the extra ones away every time, and they could not reach the console over Tailscale. The device now keeps up to 64. The Tailscale table that grows with that number (pings waiting for an answer) moved from the chip's internal memory to PSRAM, so the extra machines are paid for from PSRAM.

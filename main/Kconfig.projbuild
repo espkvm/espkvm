@@ -338,6 +338,10 @@ menu "ESP-KVM"
                 bool "Waveshare ESP32-P4-WIFI6"
             config KVM_BOARD_WAVESHARE_NANO
                 bool "Waveshare ESP32-P4-NANO"
+            config KVM_BOARD_WAVESHARE_TOUCH_LCD_7B
+                bool "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B"
+            config KVM_BOARD_WAVESHARE_TOUCH_LCD_4B
+                bool "Waveshare ESP32-P4-WIFI6-Touch-LCD-4B"
             config KVM_BOARD_WAVESHARE_NANO_WIFI6_DB
                 bool "Waveshare ESP32-P4-NANO-WIFI6-DB"
             config KVM_BOARD_FIREBEETLE2_P4
@@ -569,6 +573,8 @@ menu "ESP-KVM"
             # same design), the VIEWE P4-Pi core and the NANO-WIFI6-DB.
             default y if KVM_BOARD_WAVESHARE_MODULE_DEVKIT || KVM_BOARD_WAVESHARE_WIFI6_DEVKIT
             default y if KVM_BOARD_VIEWE_P4_PI || KVM_BOARD_WAVESHARE_NANO_WIFI6_DB
+            # The Touch-LCD-7B and -4B: 51k on the C6's SDIO lines, as on the WIFI6.
+            default y if KVM_BOARD_WAVESHARE_TOUCH_LCD_7B || KVM_BOARD_WAVESHARE_TOUCH_LCD_4B
             # SparkFun RedBoard: 10k on all six lines (R7-R12), so none needed.
             default n
             help

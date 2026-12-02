@@ -11,11 +11,13 @@
   { "id": "p4-nano-wifi6-db", "label": "Waveshare ESP32-P4-NANO-WIFI6-DB", "image": "docs/board-nano-wifi6-db.webp" },
   { "id": "sparkfun-p4-poe", "label": "SparkFun IoT RedBoard ESP32-P4 (PoE)", "untested": true },
   { "id": "sparkfun-p4-wifi", "label": "SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)", "untested": true },
+  { "id": "p4-touch-lcd-7b", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B", "untested": true },
+  { "id": "p4-touch-lcd-4b", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-4B", "untested": true },
   { "id": "viewe-p4-pi", "label": "VIEWE ESP32-P4-Pi",             "image": "docs/board-viewe-p4-pi.webp", "untested": true },
   { "id": "p4-guition", "label": "Guition ESP32-P4-M3-Dev",            "image": "docs/board-guition.webp" },
   { "id": "firebeetle2-p4", "label": "DFRobot FireBeetle 2 ESP32-P4", "image": "docs/board-firebeetle2.webp" },
   { "id": "m5-poe-p4",  "label": "M5Stack Unit PoE-P4",                "image": "docs/board-m5-poe-p4.webp" },
   { "id": "m5-poe-p4x", "label": "M5Stack Unit PoE-P4X",               "image": "docs/board-m5-poe-p4.webp", "untested": true },
   { "id": "jetkvm-mini", "label": "JetKVM Mini",                         "note": "Turn on USB Debugging in JetKVM's Settings, Advanced, connect the EXT port and back up the flash first with the button above." },
-  { "id": "jetkvm-mini-w", "label": "JetKVM Mini W",                     "untested": true, "note": "Everything but the Wi-Fi is the same hardware as the Mini, where ESP-KVM is tested. Its ESP32-C5 Wi-Fi has not run on a Mini W yet. At worst the image does not start, and you flash again over USB. Turn on USB Debugging in JetKVM's Settings, Advanced, connect the EXT port and back up the flash first with the button above." }
+  { "id": "jetkvm-mini-w", "label": "JetKVM Mini W",                     "note": "Turn on USB Debugging in JetKVM's Settings, Advanced, connect the EXT port and back up the flash first with the button above." }
 ]

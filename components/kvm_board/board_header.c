@@ -95,6 +95,23 @@ static const kvm_board_header_t s_headers[] = {
 #define BOARD_ID_BASE "p4-wifi6-devkit"
 #define BOARD_VERIFIED false
 
+#elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_7B
+/* A display board: small connectors (RS485, CAN, I2C, a battery) and no
+ * pin header to describe. Rev 3.x only. */
+#define BOARD_HAS_HEADERS 0
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B"
+#define BOARD_ID "p4-touch-lcd-7b"
+#define BOARD_ID_BASE BOARD_ID
+#define BOARD_VERIFIED false
+
+#elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_4B
+/* A 4" display board for an 86 wall box. Its 2x14 header (Ethernet pairs
+ * among the GPIOs, for the wall-box base board) is not described yet. */
+#define BOARD_HAS_HEADERS 0
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-4B"
+#define BOARD_ID_BASE "p4-touch-lcd-4b"
+#define BOARD_VERIFIED false
+
 #elif CONFIG_KVM_BOARD_WAVESHARE_MODULE_DEVKIT
 /*
  * Pin for pin the PoE board's 40-pin header, which is a useful thing to find:

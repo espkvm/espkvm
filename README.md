@@ -155,8 +155,10 @@ The M5Stack Unit PoE-P4 takes its own [Add-on Display In](https://shop.m5stack.c
 | [M5Stack Unit PoE-P4X](https://espkvm.io/boards/m5-poe-p4x/) | Ethernet with PoE | 3.x | untested |
 | [SparkFun IoT RedBoard ESP32-P4 (PoE)](https://espkvm.io/boards/sparkfun-p4-poe/) | Ethernet with PoE | 3.x | untested |
 | [SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)](https://espkvm.io/boards/sparkfun-p4-wifi/) | 5 GHz Wi-Fi only | 3.x | untested |
+| [Waveshare ESP32-P4-WIFI6-Touch-LCD-7B](https://espkvm.io/boards/waveshare-touch-lcd/) | Wi-Fi only | 3.x | untested; a 7" display board |
+| [Waveshare ESP32-P4-WIFI6-Touch-LCD-4B](https://espkvm.io/boards/waveshare-touch-lcd-4b/) | Wi-Fi; Ethernet on its pin header | 1.x or 3.x | untested; a 4" display board |
 | [JetKVM Mini](https://espkvm.io/boards/jetkvm-mini/) | Ethernet | 3.x | tested; a finished box, capture built in |
-| [JetKVM Mini W](https://espkvm.io/boards/jetkvm-mini-w/) | 5 GHz Wi-Fi only | 3.x | untested; the Mini with Wi-Fi |
+| [JetKVM Mini W](https://espkvm.io/boards/jetkvm-mini-w/) | 5 GHz Wi-Fi only | 3.x | tested; the Mini with Wi-Fi |
 
 "Untested" means nobody has run the image on that board yet. If you have one,
 say how it went. Another P4 board? [Every ESP32-P4

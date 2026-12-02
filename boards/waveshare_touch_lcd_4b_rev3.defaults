@@ -1,0 +1,8 @@
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B on rev 3.x silicon
+#
+#   SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/moduledevkit_p4.defaults;boards/moduledevkit_p4_rev3.defaults;boards/waveshare_touch_lcd_4b.defaults;boards/waveshare_touch_lcd_4b_rev3.defaults"
+#
+# The docs name an ESP32-P4NRW32 (rev 1.x), but Waveshare has moved its other
+# P4 boards to NRW32X without a new product code, and neither image starts on
+# the other's silicon. So both are published.
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/p4-touch-lcd-4b-rev3/manifest.json"
