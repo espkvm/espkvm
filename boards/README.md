@@ -316,15 +316,17 @@ USB-Serial-JTAG on the Type-C marked Serial/JTAG.
 ```
 idf.py -B build.touch7b \
   -D SDKCONFIG=build.touch7b/sdkconfig \
-  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults" \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_touch_lcd_7b.defaults" \
   build
 ```
 
-The 7B is the WIFI6 on rev 3.x with a 7" screen: the same C6 on SDIO 14-19
+The 7B is the WIFI6 with a 7" screen: the same C6 on SDIO 14-19
 (reset 54), microSD on 39-44 with its power on 45, capture I2C on 7/8, 32 MB of
 flash, no Ethernet. Its camera connector is the 15-pin 1.0 mm one in the Pi
 order, and the P4's high-speed USB is on a Type-A socket with board-driven 5 V,
-so the lead to the target is an A-to-A cable with the 5 V wire cut.
+so the lead to the target is an A-to-A cable with the 5 V wire cut. The shop
+and docs name a rev 3.x chip, the product photo a rev 1.x one, so it has a
+rev 3.x twin too (`waveshare_touch_lcd_7b_rev3.defaults`, `p4-touch-lcd-7b-rev3`).
 
 The 4B (4", for an 86 wall box) is the Module-DEV-KIT layout:
 `moduledevkit_p4.defaults` and then `waveshare_touch_lcd_4b.defaults`, with a

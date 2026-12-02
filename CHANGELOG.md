@@ -4,6 +4,12 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.95.1] - 2026-12-02
+
+### Added
+
+- An ESP32-P4-WIFI6-Touch-LCD-7B image for rev 1.x chips. Waveshare's shop names a rev 3.x chip, but the product photo shows a rev 1.x one, so the 7B now has an image for each, as the 4B does. The rev 3.x image is now `p4-touch-lcd-7b-rev3`.
+
 ## [0.95.0] - 2026-12-02
 
 ### Added

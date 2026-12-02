@@ -241,7 +241,10 @@ jobs:
           # schematics; nobody has run them on one yet. The screens are unused.
           - id: p4-touch-lcd-7b
             build_dir: build.touch7b
-            sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults
+            sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_touch_lcd_7b.defaults
+          - id: p4-touch-lcd-7b-rev3
+            build_dir: build.touch7b_rev3
+            sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults;boards/waveshare_touch_lcd_7b_rev3.defaults
           - id: p4-touch-lcd-4b
             build_dir: build.touch4b
             sdkconfig_defaults: sdkconfig.defaults;boards/moduledevkit_p4.defaults;boards/waveshare_touch_lcd_4b.defaults

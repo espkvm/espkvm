@@ -97,11 +97,10 @@ static const kvm_board_header_t s_headers[] = {
 
 #elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_7B
 /* A display board: small connectors (RS485, CAN, I2C, a battery) and no
- * pin header to describe. Rev 3.x only. */
+ * pin header to describe. Rev 1.x or 3.x, an image for each. */
 #define BOARD_HAS_HEADERS 0
 #define BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B"
-#define BOARD_ID "p4-touch-lcd-7b"
-#define BOARD_ID_BASE BOARD_ID
+#define BOARD_ID_BASE "p4-touch-lcd-7b"
 #define BOARD_VERIFIED false
 
 #elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_4B
