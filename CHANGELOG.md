@@ -4,6 +4,15 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Network over the target's USB cable, on every board. Settings > Network > USB network, off by default and applied at the next restart: the device adds a USB network port (CDC NCM) next to the keyboard and mouse, the target shares its connection on it (tried with macOS Internet Sharing), and the device takes an address by DHCP as on Ethernet. The console, mDNS and Tailscale come up on it, and Ethernet or Wi-Fi win when they are connected. The connection status shows the link and its address next to Ethernet and Wi-Fi. It costs 8 KB of internal RAM whether the setting is on or not. It shares the USB endpoints with the serial port over USB and the gamepad, so not every combination fits; when one does not, the network is the last function left out. It works only while the target's system is up and sharing its connection, and it puts the target on a network link with the console, so it is a convenience for working without a LAN cable, not a replacement for one. While it is on, the old BIOS keyboard and a pad-only gamepad, which leave it no room, are refused in every profile, with a message to turn the USB network off first. Turning it off counts once the device is back after the restart, and the USB table in the console shows the refused choices disabled, with the reason. Turning the USB network on is refused while any profile, Default included, has the old BIOS keyboard or a pad-only gamepad, and the table names that profile. The link does not count as the device being back on the network when a network change is on trial, or for the network watchdog: over the cable, open the console to keep a change. The watchdog does not restart a device used over the cable when it has nothing else a restart could bring up (no Wi-Fi network saved and, in Auto mode, no Ethernet link).
+
+### Fixed
+
+- A network change on trial was kept before the restart that applies part of it, when one save held both kinds (a new address with Tailscale turned on, say). It is now kept only once the device is back on the network after that restart.
+- Some refusals of a settings or profile change came back cut short, the reason missing its end.
+
 ## [0.95.1] - 2026-12-02
 
 ### Added

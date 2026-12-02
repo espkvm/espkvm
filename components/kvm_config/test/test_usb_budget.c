@@ -47,13 +47,41 @@ int main(void)
     kvm_usb_budget(today, false, &b);
     check(b.fits && b.fifo_used < 400, "full speed: small packets, FIFO no issue");
 
-    check(kvm_usb_fns_from_settings(0, 2, 1, 1, 1, true) == B(PAD), "pad alone: nothing else");
-    check(kvm_usb_fns_from_settings(1, 1, 1, 1, 1, true) == B(KEYBOARD), "old BIOS: keyboard only");
-    check(kvm_usb_fns_from_settings(0, 3, 1, 2, 0, false) ==
+    check(kvm_usb_fns_from_settings(0, 2, 1, 1, 1, true, 1) == B(PAD), "pad alone: nothing else");
+    check(kvm_usb_fns_from_settings(1, 1, 1, 1, 1, true, 1) == B(KEYBOARD), "old BIOS: keyboard only");
+    check(kvm_usb_fns_from_settings(0, 3, 1, 2, 0, false, 0) ==
               (KVM_USB_FNS_HID | B(PAD) | B(MSC) | B(SERIAL)),
           "xinput pad, media, ESP-KVM Tools");
 
+    check(kvm_usb_fns_from_settings(0, 0, 1, 0, 0, true, 1) ==
+              (KVM_USB_FNS_HID | B(MSC) | B(VIDEO) | B(NET)),
+          "media, screen sharing, USB network");
+
+    /* The USB network takes the serial port's place: the same 2 IN and 1 OUT,
+     * so the same FIFO as the set above. */
+    const uint32_t net = KVM_USB_FNS_HID | B(MSC) | B(NET) | B(SPEAKER) | B(VIDEO);
+    kvm_usb_budget(net, true, &b);
+    check(b.in_used == 7 && b.fifo_used == 32 + 304 + 452 && b.fits,
+          "media, network, speaker, screen sharing: 7 IN, fits");
+
+    kvm_usb_budget(net | B(SERIAL), true, &b);
+    check(b.in_used == 9 && !b.fits, "network and serial with the rest: 9 IN, over");
+
+    left = kvm_usb_budget_trim(KVM_USB_FNS_HID | B(MSC) | B(SERIAL) | B(NET), true, &gone);
+    check(gone == B(SERIAL) && (left & B(NET)), "trim drops the serial port, keeps the network");
+
+    left = kvm_usb_budget_trim(KVM_USB_FNS_HID | B(PAD) | B(MSC) | B(NET) | B(SERIAL) | B(VIDEO),
+                               true, &gone);
+    check(gone == (B(VIDEO) | B(SERIAL)) && (left & B(NET)), "screen sharing and serial go first");
+
+    /* Only HID and the network: 3 + 2 IN. Trimming drops the network last, so
+     * a set that still did not fit would have lost everything else first. */
+    left = kvm_usb_budget_trim(KVM_USB_FNS_HID | B(NET), true, &gone);
+    check(gone == 0, "keyboard, mice and the network fit alone");
+
     int in, out;
+    kvm_usb_fn_eps(KVM_USB_FN_NET, &in, &out);
+    check(in == 2 && out == 1, "USB network: 2 IN, 1 OUT");
     kvm_usb_fn_eps(KVM_USB_FN_SERIAL, &in, &out);
     check(in == 2 && out == 1, "serial port: 2 IN, 1 OUT");
     kvm_usb_fn_eps(KVM_USB_FN_SPEAKER, &in, &out);

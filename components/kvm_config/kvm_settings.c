@@ -882,6 +882,75 @@ static int32_t resulting_by_key(const cJSON *root, const char *key)
     return idx < 0 ? 0 : resulting_int(root, (size_t)idx);
 }
 
+static int32_t settings_default_int_locked(const char *key);
+
+static esp_err_t refuse(const char *msg, char *err, size_t err_len)
+{
+    ESP_LOGW(TAG, "refused: %s", msg);
+    if (err && err_len) {
+        strlcpy(err, msg, err_len);
+    }
+    return ESP_ERR_INVALID_ARG;
+}
+
+static bool (*s_usb_net_trial)(void);
+
+void kvm_settings_usb_net_trial(bool (*restores_usb_net)(void))
+{
+    s_usb_net_trial = restores_usb_net;
+}
+
+bool settings_usb_net_on_trial(void)
+{
+    bool (*const fn)(void) = s_usb_net_trial;
+    return fn && fn();
+}
+
+/*
+ * With the USB network on, no profile may leave it out: the old BIOS keyboard
+ * and a gamepad alone take the whole port, and a device reached only over the
+ * cable would be cut off at the next restart, or when a profile is picked for
+ * the target, with no way back. Default counts as a profile, and the request
+ * goes into the active one for the settings profiles hold.
+ *
+ * Turning it off counts only once that is settled: not in the save that turns
+ * it off, and not while undoing a network change on trial would turn it back
+ * on, as the USB mode would then still leave it out.
+ */
+static esp_err_t check_usb_net(const cJSON *root, char *err, size_t err_len)
+{
+    const bool custom = profiles_custom_active();
+    /* The hold before the setting: a put-back writes the network back on before
+     * it lets go of the hold, so one read after the other cannot miss both. */
+    const bool on_trial = settings_usb_net_on_trial();
+    lock();
+    const int32_t net = resulting_by_key(root, "usb_net");
+    const int32_t was = settings_default_int_locked("usb_net");
+    const int32_t legacy = custom ? settings_default_int_locked("usb_legacy")
+                                  : resulting_by_key(root, "usb_legacy");
+    const int32_t pad =
+        custom ? settings_default_int_locked("usb_pad") : resulting_by_key(root, "usb_pad");
+    unlock();
+    const bool held = !net && (was || on_trial);
+    if (!net && !held) {
+        return ESP_OK;
+    }
+    char name[48] = "Default";
+    if (kvm_usb_net_fits(legacy, pad) &&
+        !profiles_usb_net_conflict(legacy, pad, custom ? root : NULL, name, sizeof(name))) {
+        return ESP_OK;
+    }
+    if (held) {
+        return refuse(KVM_USB_NET_HELD_MSG, err, err_len);
+    }
+    char msg[KVM_SETTINGS_ERR_LEN];
+    snprintf(msg, sizeof(msg),
+             "The USB network does not fit with the old BIOS keyboard or a pad-only gamepad, "
+             "which profile \"%s\" has. Turn the USB network off first.",
+             name);
+    return refuse(msg, err, err_len);
+}
+
 /*
  * The USB functions must fit on the port: 7 IN endpoints and a 4 KB FIFO
  * (usb_budget.h). Like the pins, only a request that changes one of them can
@@ -891,7 +960,7 @@ static int32_t resulting_by_key(const cJSON *root, const char *key)
 static esp_err_t check_usb(const cJSON *root, char *err, size_t err_len)
 {
     static const char *const keys[] = {"usb_legacy", "usb_pad", "msc_enable", "usb_serial",
-                                       "aud_usb"};
+                                       "aud_usb", "usb_net"};
     bool changing = false;
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         changing |= cJSON_GetObjectItemCaseSensitive(root, keys[i]) != NULL;
@@ -903,23 +972,20 @@ static esp_err_t check_usb(const cJSON *root, char *err, size_t err_len)
     const uint32_t fns = kvm_usb_fns_from_settings(
         resulting_by_key(root, "usb_legacy"), resulting_by_key(root, "usb_pad"),
         resulting_by_key(root, "msc_enable"), resulting_by_key(root, "usb_serial"),
-        resulting_by_key(root, "aud_usb"), false);
+        resulting_by_key(root, "aud_usb"), false, resulting_by_key(root, "usb_net"));
     unlock();
     kvm_usb_budget_t b;
     kvm_usb_budget(fns, true, &b);
-    if (b.fits) {
-        return ESP_OK;
+    if (!b.fits) {
+        char msg[KVM_SETTINGS_ERR_LEN];
+        snprintf(msg, sizeof(msg),
+                 "Too many USB functions: they need %d of the port's %d endpoints and %d of its %d "
+                 "bytes of USB memory. Turn off the gamepad, serial port, speaker, virtual media or "
+                 "USB network.",
+                 b.in_used, b.in_max, 4 * b.fifo_used, 4 * b.fifo_max);
+        return refuse(msg, err, err_len);
     }
-    char msg[160];
-    snprintf(msg, sizeof(msg),
-             "Too many USB functions: they need %d of the port's %d endpoints and %d of its %d "
-             "bytes of USB memory. Turn off the gamepad, serial port, speaker or virtual media.",
-             b.in_used, b.in_max, 4 * b.fifo_used, 4 * b.fifo_max);
-    ESP_LOGW(TAG, "refused: %s", msg);
-    if (err && err_len) {
-        strlcpy(err, msg, err_len);
-    }
-    return ESP_ERR_INVALID_ARG;
+    return check_usb_net(root, err, err_len);
 }
 
 esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
@@ -1095,6 +1161,21 @@ void settings_overlay_notify(const bool *changed)
             notify(s_table[i].key);
         }
     }
+}
+
+/** Default's own value of numeric @p key. Call under the lock. */
+static int32_t settings_default_int_locked(const char *key)
+{
+    const int idx = find_index(key);
+    return idx < 0 || !is_numeric(&s_table[idx]) ? 0 : s_values[idx].i;
+}
+
+int32_t settings_default_int(const char *key)
+{
+    lock();
+    const int32_t v = settings_default_int_locked(key);
+    unlock();
+    return v;
 }
 
 cJSON *settings_profile_value(const char *key, const cJSON *v, char *err, size_t err_len)

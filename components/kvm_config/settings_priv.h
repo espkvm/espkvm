@@ -31,6 +31,14 @@ void settings_overlay_notify(const bool *changed);
  * does not fit.
  */
 cJSON *settings_profile_value(const char *key, const cJSON *v, char *err, size_t err_len);
+/** Default's own value of numeric @p key, whichever profile is active; 0 for an unknown key. */
+int32_t settings_default_int(const char *key);
+/** The refusal while turning the USB network off is not settled yet. */
+#define KVM_USB_NET_HELD_MSG                                                                      \
+    "The old BIOS keyboard and a pad-only gamepad need the USB network off for good. Turn it "   \
+    "off on its own, and choose this once the device is back after the restart."
+/** A network change on trial would turn the USB network back on if undone. */
+bool settings_usb_net_on_trial(void);
 
 /* kvm_profiles.c */
 
@@ -41,3 +49,12 @@ bool profiles_custom_active(void);
 esp_err_t profiles_store(const char *key, const cJSON *value);
 /** Forget every profile; Default becomes active. */
 void profiles_reset(void);
+/**
+ * Find a profile whose old BIOS keyboard or gamepad choice leaves the USB
+ * network no room on the port, over Default's @p legacy and @p pad, with
+ * @p put (a settings request, or NULL) over the active profile's own values.
+ * @param name  the first such profile's name
+ * @return whether there is one
+ */
+bool profiles_usb_net_conflict(int32_t legacy, int32_t pad, const cJSON *put, char *name,
+                               size_t cap);

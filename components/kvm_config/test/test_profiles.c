@@ -499,6 +499,204 @@ static void ascii_only(void)
     CHECK(strcmp(kvm_setting_str("vnc_pass"), "Pa$s 9~") == 0);
 }
 
+static bool ends_with(const char *s, const char *tail)
+{
+    const size_t n = strlen(s), t = strlen(tail);
+    return n >= t && strcmp(s + n - t, tail) == 0;
+}
+
+/* A request's refusal, with the reason in err. */
+static bool refused(const char *body, char *err, size_t cap)
+{
+    return kvm_settings_apply_json(body, err, cap) == ESP_ERR_INVALID_ARG &&
+           strstr(err, "USB network does not fit") != NULL;
+}
+
+/* While the USB network is on, no profile may leave it out: not Default, not
+ * the active one, not one waiting to be picked. Turning it off is the way. */
+static void usb_net_room(void)
+{
+    /* The size the web server gives: the reason must arrive whole. */
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    uint8_t id = 0;
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)) == ESP_OK);
+    CHECK(refused("{\"usb_net\":true}", err, sizeof(err)));
+    CHECK(strstr(err, "\"Default\"") != NULL);
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":false,\"usb_net\":true}", err, sizeof(err)) ==
+          ESP_OK);
+
+    CHECK(refused("{\"usb_legacy\":true}", err, sizeof(err)));
+    CHECK(refused("{\"usb_pad\":2}", err, sizeof(err)));
+    CHECK(kvm_setting_int("usb_pad") == 0);
+    CHECK(kvm_settings_apply_json("{\"usb_pad\":3}", err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_settings_apply_json("{\"usb_net\":false}", err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_settings_apply_json("{\"usb_pad\":2}", err, sizeof(err)) == ESP_OK);
+
+    /* The Switch preset is a pad alone: fine without the USB network... */
+    CHECK(kvm_profiles_create("{\"from\":\"switch\",\"select\":false}", &id, &reboot, err,
+                              sizeof(err)) == ESP_OK);
+    CHECK(kvm_settings_apply_json("{\"usb_pad\":0}", err, sizeof(err)) == ESP_OK);
+    /* ...but it keeps the network from being turned on while it exists, and
+       the console is told which one does (GET /api/v1/usb). */
+    CHECK(refused("{\"usb_net\":true}", err, sizeof(err)));
+    CHECK(strstr(err, "\"Nintendo Switch\"") != NULL);
+    char blocker[48] = "x";
+    CHECK(kvm_profiles_usb_net_blocker(blocker, sizeof(blocker)));
+    CHECK(strcmp(blocker, "Nintendo Switch") == 0);
+    CHECK(kvm_profiles_delete(id, &reboot) == ESP_OK);
+    CHECK(!kvm_profiles_usb_net_blocker(blocker, sizeof(blocker)));
+    CHECK(blocker[0] == '\0');
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true}", err, sizeof(err)) == ESP_OK);
+
+    /* And with it on, no such profile can be made or edited into one. */
+    CHECK(kvm_profiles_create("{\"from\":\"switch\",\"select\":false}", &id, &reboot, err,
+                              sizeof(err)) == ESP_ERR_INVALID_ARG);
+    CHECK(strstr(err, "USB network does not fit") != NULL);
+    CHECK(ends_with(err, "Turn the USB network off first."));
+    id = create("{\"from\":\"empty\",\"name\":\"A name of the longest kind, 31!\",\"select\":false}", &reboot);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"id\":%u,\"set\":{\"usb_legacy\":true}}", id);
+    CHECK(kvm_profiles_update(body, &reboot, err, sizeof(err)) == ESP_ERR_INVALID_ARG);
+    CHECK(ends_with(err, "Turn the USB network off first."));
+
+    /* A request while a profile is active goes into that profile. */
+    CHECK(kvm_profiles_select(id, true, &reboot) == ESP_OK);
+    CHECK(refused("{\"usb_pad\":4}", err, sizeof(err)));
+    CHECK(strstr(err, "\"A name of the longest kind, 31!\"") != NULL);
+    CHECK(ends_with(err, "Turn the USB network off first."));
+}
+
+/* Default's own values keep the USB network off even while a custom profile
+ * that hides them is active, and the console is told so. */
+static void usb_net_default_blocks(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)) == ESP_OK);
+    const uint8_t id = create("{\"from\":\"empty\",\"name\":\"Modern\",\"select\":false}", &reboot);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"id\":%u,\"set\":{\"usb_legacy\":false}}", id);
+    CHECK(kvm_profiles_update(body, &reboot, err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_profiles_select(id, true, &reboot) == ESP_OK);
+    CHECK(kvm_setting_int("usb_legacy") == 0);
+
+    CHECK(refused("{\"usb_net\":true}", err, sizeof(err)));
+    CHECK(strstr(err, "\"Default\"") != NULL);
+    char blocker[48] = "";
+    CHECK(kvm_profiles_usb_net_blocker(blocker, sizeof(blocker)));
+    CHECK(strcmp(blocker, "Default") == 0);
+
+    /* Default changed while it is not active: nothing blocks any more. */
+    CHECK(kvm_profiles_select(KVM_PROFILE_DEFAULT, true, &reboot) == ESP_OK);
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":false}", err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_profiles_select(id, true, &reboot) == ESP_OK);
+    CHECK(!kvm_profiles_usb_net_blocker(blocker, sizeof(blocker)));
+    CHECK(blocker[0] == '\0');
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true}", err, sizeof(err)) == ESP_OK);
+}
+
+/* What net_guard says: undoing the change on trial would turn the USB network on. */
+static bool s_restores;
+static bool restores(void)
+{
+    return s_restores;
+}
+
+static bool held(esp_err_t res, const char *err)
+{
+    return res == ESP_ERR_INVALID_ARG && strstr(err, "need the USB network off for good") != NULL;
+}
+
+/* Turning the USB network off makes room only once that is settled: not in
+ * the same save, and not while undoing a change on trial would turn it back
+ * on and leave the device with the USB mode that leaves it out. */
+static void usb_net_settled(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    uint8_t id = 0;
+    kvm_settings_usb_net_trial(restores);
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true}", err, sizeof(err)) == ESP_OK);
+
+    CHECK(held(kvm_settings_apply_json("{\"usb_net\":false,\"usb_legacy\":true}", err,
+                                       sizeof(err)),
+               err));
+    CHECK(held(kvm_settings_apply_json("{\"usb_net\":false,\"usb_pad\":2}", err, sizeof(err)),
+               err));
+    CHECK(kvm_setting_int("usb_net") == 1 && kvm_setting_int("usb_legacy") == 0);
+
+    /* Off, with the change on trial. */
+    CHECK(kvm_settings_apply_json("{\"usb_net\":false}", err, sizeof(err)) == ESP_OK);
+    s_restores = true;
+    CHECK(held(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)), err));
+    CHECK(held(kvm_profiles_create("{\"from\":\"switch\",\"select\":false}", &id, &reboot, err,
+                                   sizeof(err)),
+               err));
+    CHECK(kvm_settings_apply_json("{\"usb_pad\":3}", err, sizeof(err)) == ESP_OK);
+
+    /* Settled. */
+    s_restores = false;
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_profiles_create("{\"from\":\"switch\",\"select\":false}", &id, &reboot, err,
+                              sizeof(err)) == ESP_OK);
+    kvm_settings_usb_net_trial(NULL);
+}
+
+/* A put-back that finishes while a save is being checked: it writes the USB
+ * network back on, then lets go of the hold, as net_snap_put_back does. */
+static bool put_back_now(void)
+{
+    if (s_restores) {
+        s_restores = false;
+        CHECK(kvm_setting_set_int("usb_net", 1) == ESP_OK);
+    }
+    return false;
+}
+
+/* Default only, with the USB network, the old BIOS keyboard and the gamepad off. */
+static void usb_slate(void)
+{
+    bool reboot = false;
+    CHECK(kvm_profiles_select(KVM_PROFILE_DEFAULT, true, &reboot) == ESP_OK);
+    for (int id = 1; id < 32; id++) {
+        (void)kvm_profiles_delete((uint8_t)id, &reboot);
+    }
+    CHECK(kvm_setting_set_int("usb_net", 0) == ESP_OK);
+    CHECK(kvm_setting_set_int("usb_legacy", 0) == ESP_OK);
+    CHECK(kvm_setting_set_int("usb_pad", 0) == ESP_OK);
+}
+
+/* The check reads the hold before the setting, so a put-back between the two
+ * reads cannot leave the network back on next to the old BIOS keyboard. */
+static void usb_net_put_back_race(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    usb_slate();
+    kvm_settings_usb_net_trial(put_back_now);
+    s_restores = true;
+    CHECK(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)) != ESP_OK);
+    CHECK(kvm_setting_int("usb_net") == 1 && kvm_setting_int("usb_legacy") == 0);
+    kvm_settings_usb_net_trial(NULL);
+    usb_slate();
+}
+
+/* The same for a profile saved while the put-back finishes. */
+static void usb_net_put_back_race_profile(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    uint8_t id = 0;
+    usb_slate();
+    kvm_settings_usb_net_trial(put_back_now);
+    s_restores = true;
+    CHECK(kvm_profiles_create("{\"from\":\"switch\",\"select\":false}", &id, &reboot, err,
+                              sizeof(err)) != ESP_OK);
+    CHECK(kvm_setting_int("usb_net") == 1 && !kvm_profiles_any());
+    kvm_settings_usb_net_trial(NULL);
+    usb_slate();
+}
+
 int main(void)
 {
     fake_nvs_clear();
@@ -517,6 +715,14 @@ int main(void)
     bad += run(release_row);
     bad += run(release_row_again);
     bad += run(ascii_only);
+    fake_nvs_clear();
+    bad += run(usb_net_room);
+    fake_nvs_clear();
+    bad += run(usb_net_default_blocks);
+    fake_nvs_clear();
+    bad += run(usb_net_settled);
+    bad += run(usb_net_put_back_race);
+    bad += run(usb_net_put_back_race_profile);
     if (bad) {
         printf("profiles: %d phase(s) failed\n", bad);
         return 1;

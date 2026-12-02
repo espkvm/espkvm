@@ -33,15 +33,22 @@ void kvm_net_name_taken(char *lan, size_t lan_len, char *tailnet, size_t tailnet
  * in the network layer and the certificate lives up in the web layer, which
  * already depends on this one.
  */
-typedef bool (*kvm_net_ip4_identity_cb_t)(const char *ip, bool backup);
+/** Which lease an address is: each link's is named in the certificate. */
+enum {
+    KVM_IP4_MAIN,   /**< Ethernet, or the WiFi station in a WiFi mode */
+    KVM_IP4_BACKUP, /**< the WiFi station standing by for Ethernet ("auto" mode) */
+    KVM_IP4_USB,    /**< the network over the target's USB cable */
+    KVM_IP4_LINKS,
+};
+typedef bool (*kvm_net_ip4_identity_cb_t)(const char *ip, int link);
 void kvm_net_set_ip4_identity_cb(kvm_net_ip4_identity_cb_t cb);
 
 /**
  * Hand a freshly-acquired IPv4 address to that callback, off the event task.
  * Called by whichever link came up; safe to call with no callback registered.
- * @p backup is the WiFi station that stands by for Ethernet ("auto" mode).
+ * @p link is one of KVM_IP4_*.
  */
-void kvm_net_record_ip4(const char *ip, bool backup);
+void kvm_net_record_ip4(const char *ip, int link);
 
 /**
  * Current Ethernet link state. @p up is set to whether the cable is up, @p mbps

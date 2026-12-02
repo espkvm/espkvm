@@ -44,7 +44,8 @@
 #include "psa/crypto.h"
 
 #include "kvm_settings.h"
-#include "wifi.h" /* KVM_NET_AUTO */
+#include "ethernet.h" /* KVM_IP4_* */
+#include "wifi.h"     /* KVM_NET_AUTO */
 
 #define TAG "tls"
 
@@ -89,6 +90,7 @@
 #define NVS_KEY_IP6_ULA "ip6_ula"
 #define NVS_KEY_IP4 "ip4"
 #define NVS_KEY_IP4_BACKUP "ip4w" /* the WiFi station's lease in net_mode "auto" */
+#define NVS_KEY_IP4_USB "ip4u"    /* the lease over the target's USB cable */
 
 /* One NVS string tops out at 4000 bytes; keep each PEM comfortably under that.
  * A leaf plus a couple of intermediates and a P-256 or RSA-2048 key fit easily -
@@ -274,7 +276,7 @@ static esp_err_t nvs_load_leaf(const char *idkey, char **cert, char **key)
     if (err != ESP_OK) {
         return err;
     }
-    char stored[320] = {0}; /* as long as the idkey the caller built */
+    char stored[360] = {0}; /* as long as the idkey the caller built */
     size_t len = sizeof(stored);
     err = nvs_get_str(h, NVS_KEY_NAME, stored, &len);
     if (err != ESP_OK || strcmp(stored, idkey) != 0) {
@@ -449,7 +451,8 @@ done:
 /** Generate a server (leaf) certificate signed by the CA, naming @p name and,
  *  if given, @p ip in its SANs. */
 static esp_err_t gen_leaf(const char *ca_key_pem, const char *name, const char *ip,
-                          const char *ip_backup, const char *ca_host, const char *ts_ip,
+                          const char *ip_backup, const char *ip_usb, const char *ca_host,
+                          const char *ts_ip,
                           const char *ts_fqdn,
                           const char *ip6, const char *ip6_ula, char **cert_out, char **key_out)
 {
@@ -513,6 +516,16 @@ static esp_err_t gen_leaf(const char *ca_key_pem, const char *name, const char *
     };
     if (ip_backup && parse_ip4(ip_backup, ip_backup_bytes)) {
         san_head = &san_ip_backup;
+    }
+
+    uint8_t ip_usb_bytes[4];
+    mbedtls_x509_san_list san_ip_usb = {
+        .node = {.type = MBEDTLS_X509_SAN_IP_ADDRESS,
+                 .san = {.unstructured_name = {.p = ip_usb_bytes, .len = sizeof(ip_usb_bytes)}}},
+        .next = san_head,
+    };
+    if (ip_usb && parse_ip4(ip_usb, ip_usb_bytes)) {
+        san_head = &san_ip_usb;
     }
 
     /* Tailscale identity, so the console's certificate is valid when the device
@@ -631,6 +644,7 @@ typedef struct {
     const char *name;       /* JOB_LEAF */
     const char *ip;         /* JOB_LEAF */
     const char *ip_backup;  /* JOB_LEAF: the standby WiFi lease ("auto"), or "" */
+    const char *ip_usb;     /* JOB_LEAF: the lease over the target's USB cable, or "" */
     const char *ca_host;    /* JOB_LEAF: CA's own hostname, for the issuer */
     const char *ts_ip;      /* JOB_LEAF: Tailscale 100.x address, or "" */
     const char *ts_fqdn;    /* JOB_LEAF: Tailscale MagicDNS name, or "" */
@@ -648,7 +662,7 @@ static void gen_task(void *arg)
     job->result = (job->kind == JOB_CA)
                       ? gen_ca(&job->cert, &job->key)
                       : gen_leaf(job->ca_key_pem, job->name, job->ip, job->ip_backup,
-                                 job->ca_host, job->ts_ip,
+                                 job->ip_usb, job->ca_host, job->ts_ip,
                                  job->ts_fqdn, job->ip6, job->ip6_ula, &job->cert,
                                  &job->key);
     xSemaphoreGive(job->done);
@@ -1013,7 +1027,7 @@ bool kvm_tls_set_ip6(const char *global, const char *ula)
     return true;
 }
 
-bool kvm_tls_set_ip4(const char *ip, bool backup)
+bool kvm_tls_set_ip4(const char *ip, int link)
 {
     if (!ip) {
         ip = "";
@@ -1021,11 +1035,13 @@ bool kvm_tls_set_ip4(const char *ip, bool backup)
     /* A static address is already named from the setting, and is what the leaf
      * uses; recording the lease as well would only re-issue the certificate for
      * an address it does not name. The static setting is Ethernet's; the backup
-     * WiFi station always takes a lease. */
-    if (!backup && !kvm_setting_bool("net_dhcp")) {
+     * WiFi station and the USB link always take a lease. */
+    if (link == KVM_IP4_MAIN && !kvm_setting_bool("net_dhcp")) {
         return false;
     }
-    const char *key = backup ? NVS_KEY_IP4_BACKUP : NVS_KEY_IP4;
+    const char *key = link == KVM_IP4_BACKUP ? NVS_KEY_IP4_BACKUP
+                      : link == KVM_IP4_USB  ? NVS_KEY_IP4_USB
+                                             : NVS_KEY_IP4;
     char cur[16] = {0};
     nvs_load_ip4_key(key, cur, sizeof(cur));
     if (strcmp(cur, ip) == 0) {
@@ -1043,7 +1059,8 @@ bool kvm_tls_set_ip4(const char *ip, bool backup)
     if (err != ESP_OK) {
         return false;
     }
-    ESP_LOGI(TAG, "IPv4 address%s recorded for the certificate: %s", backup ? " (WiFi backup)" : "",
+    ESP_LOGI(TAG, "IPv4 address%s recorded for the certificate: %s",
+             link == KVM_IP4_BACKUP ? " (WiFi backup)" : link == KVM_IP4_USB ? " (USB)" : "",
              ip[0] ? ip : "(none)");
     return true;
 }
@@ -1141,9 +1158,18 @@ esp_err_t kvm_tls_identity_get(kvm_tls_identity_t *out, bool allow_byo)
     if (kvm_setting_int("net_mode") == KVM_NET_AUTO) {
         nvs_load_ip4_key(NVS_KEY_IP4_BACKUP, ip_backup, sizeof(ip_backup));
     }
-    char idkey[340];
-    snprintf(idkey, sizeof(idkey), "v%d|%s|%s|%s|%s|%s|%s%s%s", LEAF_VERSION, name,
-             ip[0] ? ip : "", ts_ip, ts_fqdn, ip6, ip6_ula, ip_backup[0] ? "|" : "", ip_backup);
+    /* The USB lease, while the network over the target's cable is on; kept out
+     * of the id the same way. */
+    char ip_usb[16] = {0};
+#if CONFIG_KVM_ENABLE_USB_NET
+    if (kvm_setting_bool("usb_net")) {
+        nvs_load_ip4_key(NVS_KEY_IP4_USB, ip_usb, sizeof(ip_usb));
+    }
+#endif
+    char idkey[360];
+    snprintf(idkey, sizeof(idkey), "v%d|%s|%s|%s|%s|%s|%s%s%s%s%s", LEAF_VERSION, name,
+             ip[0] ? ip : "", ts_ip, ts_fqdn, ip6, ip6_ula, ip_backup[0] ? "|" : "", ip_backup,
+             ip_usb[0] ? "|u" : "", ip_usb);
 
     /* The CA: generated once and kept, so importing it is a one-time act. Its
      * subject carries the hostname it was born with; remember that so the leaf's
@@ -1186,6 +1212,7 @@ esp_err_t kvm_tls_identity_get(kvm_tls_identity_t *out, bool allow_byo)
                          .name = name,
                          .ip = ip,
                          .ip_backup = ip_backup,
+                         .ip_usb = ip_usb,
                          .ca_host = ca_host,
                          .ts_ip = ts_ip,
                          .ts_fqdn = ts_fqdn,

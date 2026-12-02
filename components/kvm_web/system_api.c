@@ -91,6 +91,7 @@
 #include "kvm_proto.h"
 #include "kvm_timing.h"
 #include "usb_hid.h"
+#include "usb_net.h"
 #include "video_frame.h"
 
 static const char *TAG = "web";
@@ -376,7 +377,7 @@ esp_err_t api_settings_put(httpd_req_t *req)
     }
     body[got] = '\0';
 
-    char err[128];
+    char err[KVM_SETTINGS_ERR_LEN];
     kvm_net_guard_before_put(body, req); /* keeps the way back for a link change */
     esp_err_t res = kvm_settings_apply_json(body, err, sizeof(err));
     kvm_net_guard_after_put(res == ESP_OK);
@@ -644,8 +645,22 @@ esp_err_t api_system_info_get(httpd_req_t *req)
 #else
     const bool has_eth = false;
 #endif
-    /* The link carrying traffic now; differs from the mode only in "auto". */
-    const char *net_active = !wifi.active                   ? "ethernet"
+    /* The network over the target's USB cable, where this boot offers one: a
+     * link of its own next to the mode, carrying traffic only while nothing
+     * else is up. */
+    usb_net_status_t usb_net;
+    usb_net_status(&usb_net);
+    char usb_net_json[64] = "null";
+    if (usb_net.present) {
+        snprintf(usb_net_json, sizeof(usb_net_json), "{\"up\":%s,\"ip4\":\"%s\"}",
+                 usb_net.up ? "true" : "false", usb_net.ip4);
+    }
+    /* The link carrying traffic now; differs from the mode in "auto", and
+     * while the USB network stands in for a link that is down. The USB link
+     * is asked first: it holds the default route only while the station is
+     * down, which wifi.active does not say in station mode. */
+    const char *net_active = usb_net.active ? "usb"
+                             : !wifi.active ? "ethernet"
                              : wifi.mode == KVM_NET_WIFI_AP ? "ap"
                                                             : "wifi";
     kvm_atx_status_t atx;
@@ -758,7 +773,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
     nvs_stats_t nvs = {0};
     (void)nvs_get_stats(NULL, &nvs);
 
-    char body[3328];
+    char body[3392];
     int n = snprintf(body, sizeof(body),
                      "{\"project\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
                      "\"boardId\":\"%s\","
@@ -771,7 +786,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      "\"hasEth\":%s,\"wifiUp\":%s,"
                      "\"rssi\":%d,\"ssid\":\"%s\",\"apClients\":%d,"
                      "\"hostname\":\"%s\",\"ip4\":\"%s\",\"ip4Backup\":\"%s\",\"mac\":\"%s\","
-                     "\"ipv6\":%s,\"nameTaken\":{\"lan\":\"%s\",\"tailnet\":\"%s\"}},"
+                     "\"ipv6\":%s,\"nameTaken\":{\"lan\":\"%s\",\"tailnet\":\"%s\"},\"usb\":%s},"
                      "\"atx\":{\"enabled\":%s,\"known\":%s,\"on\":%s},"
                      "\"mqtt\":{\"enabled\":%s,\"connected\":%s},"
                      "\"wg\":{\"enabled\":%s,\"up\":%s,\"address\":\"%s\",\"publicKey\":\"%s\"},"
@@ -800,7 +815,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      net_up ? "true" : "false", net_mbps, net_mode, net_active,
                      has_eth ? "true" : "false",
                      wifi.up ? "true" : "false", wifi.rssi, ssid_j, wifi.ap_clients, hostname_j,
-                     ip4, ip4_backup, mac_str, ip6_json, taken_lan_j, taken_ts_j,
+                     ip4, ip4_backup, mac_str, ip6_json, taken_lan_j, taken_ts_j, usb_net_json,
                      atx.enabled ? "true" : "false", atx.have_led ? "true" : "false",
                      atx.power_on ? "true" : "false", mqtt_on ? "true" : "false",
                      mqtt_conn ? "true" : "false", wg.enabled ? "true" : "false",

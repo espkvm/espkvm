@@ -130,11 +130,22 @@ esp_err_t kvm_settings_reset(void);
 
 esp_err_t kvm_settings_subscribe(kvm_settings_cb_t cb, void *user);
 
+/**
+ * Says whether a network change on trial would turn the USB network back on
+ * if it is undone (kvm_net_guard.h). Until that is settled, the USB network
+ * counts as on for what may leave it out. NULL: never.
+ */
+void kvm_settings_usb_net_trial(bool (*restores_usb_net)(void));
+
 /** malloc'd JSON; caller frees. Schema is static, values reflect current state. */
 char *kvm_settings_schema_json(void);
 char *kvm_settings_values_json(void);
 /** The values Default holds, under whatever profile is active. */
 char *kvm_settings_default_values_json(void);
+
+/** Room for any refusal kvm_settings_apply_json and the profile calls give:
+ *  an @p err buffer this size gets the message whole. */
+#define KVM_SETTINGS_ERR_LEN 192
 
 /**
  * Apply a flat JSON object of key/value pairs. All-or-nothing: the request is

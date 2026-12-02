@@ -78,6 +78,14 @@ esp_err_t kvm_profiles_dismiss(const char *json, char *err, size_t err_len);
 bool kvm_profiles_any(void);
 
 /**
+ * A saved profile that leaves the USB network no room (the old BIOS keyboard or
+ * a pad-only gamepad, its own or Default's): while one exists, turning the
+ * network on is refused. Its name goes in @p name.
+ * @return whether there is one
+ */
+bool kvm_profiles_usb_net_blocker(char *name, size_t cap);
+
+/**
  * What is attached now, @p fp its fingerprint ("" when nothing is): for GET
  * /api/v1/profiles ("seen"), and so a choice by hand holds for this device.
  */
