@@ -4,6 +4,14 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Images for two Waveshare display boards: the ESP32-P4-WIFI6-Touch-LCD-7B (rev 3.x, Wi-Fi) and the Touch-LCD-4B (rev 1.x or 3.x, Wi-Fi, Ethernet on its pin header). A 15-pin capture ribbon plugs straight in. Read off Waveshare's schematics and not run on a board yet. The screens are not used yet.
+
+### Changed
+
+- JetKVM Mini W: tested. A user runs it over Wi-Fi with the picture, keyboard, mouse, buttons and screen working ([#109](https://github.com/orgs/espkvm/discussions/109)).
+
 ## [0.94.0] - 2026-11-30
 
 ### Added

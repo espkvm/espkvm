@@ -1,0 +1,27 @@
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (a 4" 720x720 display for an 86 wall box)
+#
+# Stacked on the Module-DEV-KIT image, which has the same layout:
+#   idf.py -B build.touch4b -D SDKCONFIG=build.touch4b/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/moduledevkit_p4.defaults;boards/waveshare_touch_lcd_4b.defaults" \
+#     build
+# The rev 3.x twin adds boards/moduledevkit_p4_rev3.defaults before this file
+# and boards/waveshare_touch_lcd_4b_rev3.defaults after it.
+#
+# Read off the published schematic (ESP32-P4-WIFI6-Touch-LCD-4B.pdf,
+# files.waveshare.com):
+#   ESP32-P4NRW32 (rev 1.x in the docs). Flash GD25Q128 (16 MB), with a
+#   GD25Q256 footprint beside it: the 16 MB table fits both.
+#   IP101GRI on the P4-ETH's pins: TX_EN 49, TXD0 34, TXD1 35, CRS_DV 28,
+#   RXD0 29, RXD1 30, MDC 31, MDIO 52, REF_CLK 50, reset 51, address 1. Its
+#   pairs (T+ T- R+ R-) go to the 2x14 pin header for the wall-box base board,
+#   not to an RJ45: without that board, or an RJ45 jack with magnetics wired to
+#   those pins, the link stays down and the device runs on Wi-Fi.
+#   ESP32-C6-MINI-1U over SDIO on GPIO 14-19, CHIP_PU on GPIO 54, IO2 on
+#   GPIO 6, 51k pull-ups. microSD on 39-44, power off GPIO 45, active low.
+#   Capture I2C on 7/8. J1, a 15-pin camera connector; its control lines go to
+#   a 10k pull-up and a resistor not fitted, so no reset pin (RST -1).
+#   The P4's high-speed USB on its own Type-C. Console on the CH343P Type-C.
+#
+# The screen is not used yet. NOT YET VERIFIED ON HARDWARE.
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/p4-touch-lcd-4b/manifest.json"
+CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_4B=y

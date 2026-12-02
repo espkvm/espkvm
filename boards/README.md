@@ -311,7 +311,31 @@ things differ from other boards:
 Capture I2C is 26/27, shared with the Qwiic port. The console is the chip's own
 USB-Serial-JTAG on the Type-C marked Serial/JTAG.
 
-## JetKVM Mini and Mini W (ESP32-P4X, rev 3.x; 16 MB flash) - first version
+### Waveshare ESP32-P4-WIFI6-Touch-LCD-7B and -4B (display boards)
+
+```
+idf.py -B build.touch7b \
+  -D SDKCONFIG=build.touch7b/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults" \
+  build
+```
+
+The 7B is the WIFI6 on rev 3.x with a 7" screen: the same C6 on SDIO 14-19
+(reset 54), microSD on 39-44 with its power on 45, capture I2C on 7/8, 32 MB of
+flash, no Ethernet. Its camera connector is the 15-pin 1.0 mm one in the Pi
+order, and the P4's high-speed USB is on a Type-A socket with board-driven 5 V,
+so the lead to the target is an A-to-A cable with the 5 V wire cut.
+
+The 4B (4", for an 86 wall box) is the Module-DEV-KIT layout:
+`moduledevkit_p4.defaults` and then `waveshare_touch_lcd_4b.defaults`, with a
+rev 3.x twin (`p4-touch-lcd-4b-rev3`). IP101 on the P4-ETH's pins, but its pairs
+go to the pin header for the wall-box base board, not an RJ45, so without a jack
+wired there it runs on the C6. 16 MB of flash, the high-speed USB on its own Type-C.
+
+Both are read off Waveshare's schematics and not run on a board yet. The
+screens are not used.
+
+## JetKVM Mini and Mini W (ESP32-P4X, rev 3.x; 16 MB flash)
 
 ```
 idf.py -B build.jetkvm_mini \
@@ -346,5 +370,5 @@ The stock firmware only takes GPG-signed updates, so ESP-KVM goes on over USB:
 5. Flash ESP-KVM over that port (the browser flasher or `idf.py flash`).
 
 On the Mini W the C5 keeps JetKVM's esp-hosted (2.12.3); nothing on it is
-reflashed. Whether this firmware's esp-hosted host talks to it is the first
-thing to check on a real unit.
+reflashed, and this firmware's esp-hosted host talks to it: a user runs the
+Mini W over Wi-Fi (discussion #109).

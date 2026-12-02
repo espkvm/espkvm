@@ -1,0 +1,26 @@
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (and the 7B-C, sold with a camera)
+#
+# Stacked on the WIFI6 images, rev 3.x:
+#   idf.py -B build.touch7b -D SDKCONFIG=build.touch7b/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults" \
+#     build
+#
+# A 7" 1024x600 DSI touch display board. What the KVM touches is the WIFI6's
+# layout, read off the published schematic (ESP32-P4-WIFI6-Touch-LCD-7B.pdf,
+# files.waveshare.com):
+#   ESP32-P4NRW32X (rev 3.x, the shop and docs) with a GD25Q256 (32 MB) flash.
+#   ESP32-C6-MINI-1 over SDIO on GPIO 14-19, CHIP_PU on GPIO 54, IO2 on GPIO 6,
+#   51k pull-ups on the SDIO lines.
+#   microSD CLK/CMD/D0-D3 on 43/44/39/40/41/42, its power through an AO3401
+#   off GPIO 45, active low.
+#   Capture I2C on 7/8, shared with the touch panel and the ES8311 codec.
+#   J2, the 15-pin 1.0 mm camera connector, in the Raspberry Pi order. Its two
+#   control lines go to a 10k pull-up (CSI_IO0) and a resistor not fitted, so no
+#   reset pin: the C790 resets itself at power-on (RST -1, from the WIFI6 file).
+#   The P4's high-speed USB on a Type-A socket, whose 5 V comes from a DIO7003
+#   load switch: the lead to the target is an A-to-A cable with the 5 V wire cut.
+#   No Ethernet. Console on the CH343P Type-C, UART 37/38.
+#
+# The screen is not used yet. NOT YET VERIFIED ON HARDWARE.
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/p4-touch-lcd-7b/manifest.json"
+CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_7B=y
