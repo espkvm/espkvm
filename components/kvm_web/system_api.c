@@ -650,10 +650,19 @@ esp_err_t api_system_info_get(httpd_req_t *req)
      * else is up. */
     usb_net_status_t usb_net;
     usb_net_status(&usb_net);
-    char usb_net_json[64] = "null";
+    char usb_net_json[352] = "null";
     if (usb_net.present) {
-        snprintf(usb_net_json, sizeof(usb_net_json), "{\"up\":%s,\"ip4\":\"%s\"}",
-                 usb_net.up ? "true" : "false", usb_net.ip4);
+        snprintf(usb_net_json, sizeof(usb_net_json), "{\"up\":%s,\"ip4\":\"%s\",\"dropped\":\"%s\"}",
+                 usb_net.up ? "true" : "false", usb_net.ip4, usb_net.dropped);
+    } else if (kvm_setting_bool("usb_net")) {
+        /* Turned on, but not on the port this boot: the active profile's old
+         * BIOS keyboard or pad-only gamepad took it. Say which profile. */
+        char prof[48];
+        kvm_profiles_active_name(prof, sizeof(prof));
+        char prof_j[6 * 47 + 1];
+        json_esc(prof, prof_j, sizeof(prof_j));
+        snprintf(usb_net_json, sizeof(usb_net_json),
+                 "{\"up\":false,\"ip4\":\"\",\"dropped\":\"\",\"leftOutBy\":\"%s\"}", prof_j);
     }
     /* The link carrying traffic now; differs from the mode in "auto", and
      * while the USB network stands in for a link that is down. The USB link
@@ -773,7 +782,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
     nvs_stats_t nvs = {0};
     (void)nvs_get_stats(NULL, &nvs);
 
-    char body[3392];
+    char body[3648];
     int n = snprintf(body, sizeof(body),
                      "{\"project\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
                      "\"boardId\":\"%s\","

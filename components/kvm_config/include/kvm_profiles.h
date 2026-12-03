@@ -28,6 +28,8 @@ extern "C" {
 #define KVM_PROFILES_MAX 8
 
 uint8_t kvm_profiles_active(void);
+/** The active profile's name into @p out ("Default" for Default). */
+void kvm_profiles_active_name(char *out, size_t cap);
 /** Whether the active profile was chosen by hand rather than by the device. */
 bool kvm_profiles_manual(void);
 
@@ -78,10 +80,11 @@ esp_err_t kvm_profiles_dismiss(const char *json, char *err, size_t err_len);
 bool kvm_profiles_any(void);
 
 /**
- * A saved profile that leaves the USB network no room (the old BIOS keyboard or
- * a pad-only gamepad, its own or Default's): while one exists, turning the
- * network on is refused. Its name goes in @p name.
- * @return whether there is one
+ * Whether Default leaves the USB network no room (the old BIOS keyboard or a
+ * pad-only gamepad): then turning the network on is refused, and "Default"
+ * goes in @p name. Other profiles do not block it: while one with such a mode
+ * is active, the network is simply left out of the USB port.
+ * @return whether Default blocks it
  */
 bool kvm_profiles_usb_net_blocker(char *name, size_t cap);
 

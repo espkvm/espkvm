@@ -16,9 +16,13 @@
  *                                            turn the USB network back on if
  *                                            undone: until it is kept, what
  *                                            leaves the network out is refused
- *    "netBlockedBy":""}                      a saved profile that leaves the
- *                                            USB network no room, so turning
- *                                            it on is refused; "" when none
+ *    "netBlockedBy":"",                      "Default" when its old BIOS
+ *                                            keyboard or pad-only gamepad
+ *                                            leaves the USB network no room, so
+ *                                            turning it on is refused; else ""
+ *    "netProfileMayDrop":false}              a profile of one's own is active:
+ *                                            its USB modes are not refused,
+ *                                            they leave the network out
  *
  * The console weighs a change before it is made from "sets", so the FIFO math
  * stays in usb_budget.c only.
@@ -69,6 +73,9 @@ static esp_err_t usb_get(httpd_req_t *req)
     char blocker[48];
     (void)kvm_profiles_usb_net_blocker(blocker, sizeof(blocker));
     cJSON_AddStringToObject(root, "netBlockedBy", blocker);
+    /* A profile of one's own is active: its old BIOS keyboard or pad-only
+     * gamepad leaves the network out for that time, and is not refused. */
+    cJSON_AddBoolToObject(root, "netProfileMayDrop", kvm_profiles_active() != KVM_PROFILE_DEFAULT);
 #endif
 
     char *s = cJSON_PrintUnformatted(root);

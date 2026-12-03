@@ -49,12 +49,4 @@ bool profiles_custom_active(void);
 esp_err_t profiles_store(const char *key, const cJSON *value);
 /** Forget every profile; Default becomes active. */
 void profiles_reset(void);
-/**
- * Find a profile whose old BIOS keyboard or gamepad choice leaves the USB
- * network no room on the port, over Default's @p legacy and @p pad, with
- * @p put (a settings request, or NULL) over the active profile's own values.
- * @param name  the first such profile's name
- * @return whether there is one
- */
-bool profiles_usb_net_conflict(int32_t legacy, int32_t pad, const cJSON *put, char *name,
-                               size_t cap);
+

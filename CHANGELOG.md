@@ -4,9 +4,11 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-03
+
 ### Added
 
-- Network over the target's USB cable, for a device with no network cable of its own. Settings > Network > USB network, off by default. The target gets a USB network card, shares its connection on it (macOS Internet Sharing, a NetworkManager "shared" connection, Windows Internet Connection Sharing), and the device takes an address from it. The console, mDNS and Tailscale work over it, Ethernet and Wi-Fi win while they are up, and the network status shows the link with its address. It is there only while the target's system runs, and it puts the target on a network with the console, so it is for working without a LAN cable, not instead of one. It takes the same USB endpoints as the serial port, and it does not fit with the old BIOS keyboard or a pad-only gamepad. Thanks [@rvben](https://github.com/rvben) ([#111](https://github.com/espkvm/espkvm/pull/111)).
+- Network over the target's USB cable, for a device with no network cable of its own. Settings > Network > USB network, off by default. The target gets a USB network card, shares its connection on it (macOS Internet Sharing, a NetworkManager "shared" connection, Windows Internet Connection Sharing), and the device takes an address from it. The console, mDNS and Tailscale work over it, Ethernet and Wi-Fi win while they are up, and the network status shows the link with its address. It is there only while the target's system runs, and it puts the target on a network with the console, so it is for working without a LAN cable, not instead of one. It needs the console's login on, and it ignores an address from the target in the tailnet's or the hotspot's range, or in a subnet Ethernet or Wi-Fi is on already. It takes the same USB endpoints as the serial port. A profile with the old BIOS keyboard or a pad-only gamepad, such as the one for a Nintendo Switch, leaves it out while that profile is active. In Default those two are refused while the USB network is on. Thanks [@rvben](https://github.com/rvben) ([#111](https://github.com/espkvm/espkvm/pull/111)).
 
 ### Changed
 

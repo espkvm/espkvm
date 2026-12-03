@@ -38,6 +38,10 @@ typedef struct {
     bool up;      /**< the target has the link on and is awake */
     bool active;  /**< it carries the default route: no Ethernet or WiFi is up */
     char ip4[16]; /**< the address the target's DHCP server gave, "" before one */
+    /** Why there is no address although the target offered one: "" none,
+     *  "subnet" (Ethernet or Wi-Fi is on it), "range" (the tailnet's or the
+     *  hotspot's). Cleared by the next address taken. */
+    const char *dropped;
 } usb_net_status_t;
 
 /** Where the link stands, for the console's network status. */

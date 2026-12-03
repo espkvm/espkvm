@@ -63,12 +63,16 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # The network over the target's cable (usb_net, CONFIG_KVM_ENABLE_USB_NET).
 # Compiled in always, in the descriptor only when the setting is on.
 CONFIG_TINYUSB_NET_MODE_NCM=y
-# Its transfer buffers are static internal RAM, paid on every board whether
-# the setting is on or not: two of 2048 bytes each way (8 KB) instead of
-# TinyUSB's three of 3200 (19.2 KB). 2048 is the smallest transfer Linux's NCM
-# driver uses, and one frame fits each; on a JetKVM Mini two of 1600 carried
-# the console at the same rate as three of 3200, about 1.5-2 MB/s, which TLS
-# limits before the buffers do.
+# Its transfer buffers are paid on every board whether the setting is on or
+# not, so they live in PSRAM (components/esp_tinyusb, KVM_TUSB_NCM_PSRAM, which
+# needs the noinit-in-PSRAM option below; not the BSS one, which would move
+# all of lwIP's statics to PSRAM too). In internal RAM, two each way left
+# the Function EV, with Wi-Fi and Ethernet up and the console open, with a
+# 6.6 KB largest free block, low enough for the console to warn. Two of 2048
+# bytes each way instead of TinyUSB's three of 3200: 2048 is the smallest
+# transfer Linux's NCM driver uses, one frame fits each, and TLS limits the
+# console to about 1.5-2 MB/s before the buffers do.
+CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
 CONFIG_TINYUSB_NCM_OUT_NTB_BUFFS_COUNT=2
 CONFIG_TINYUSB_NCM_IN_NTB_BUFFS_COUNT=2
 CONFIG_TINYUSB_NCM_OUT_NTB_BUFF_MAX_SIZE=2048

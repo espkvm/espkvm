@@ -115,6 +115,17 @@ extern "C" {
 #   define CFG_TUD_MEM_CACHE_ENABLE     0
 #   define CFG_TUSB_MEM_SECTION         TU_ATTR_ALIGNED(4) DRAM_ATTR
 #endif // CONFIG_CACHE_L1_CACHE_LINE_SIZE
+
+// ESP-KVM fork: the NCM class (the USB network) is built with
+// KVM_TUSB_NCM_PSRAM (CMakeLists.txt), and its transfer buffers go to PSRAM.
+// The P4's USB DMA reaches PSRAM, and the cache is kept in step by the DWC2
+// driver's esp_cache_msync calls, which need the cache-line alignment. The
+// noinit section, not the BSS one: allowing BSS in PSRAM also moves all of
+// lwIP's and the supplicant's statics there (their linker fragments). The
+// buffers need no zeroing, TinyUSB writes them before it sends.
+#if defined(KVM_TUSB_NCM_PSRAM) && CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY && CONFIG_CACHE_L1_CACHE_LINE_SIZE
+#   define CFG_TUD_MEM_SECTION          __attribute__((aligned(CONFIG_CACHE_L1_CACHE_LINE_SIZE))) EXT_RAM_NOINIT_ATTR
+#endif
 #endif // CONFIG_TINYUSB_MODE_DMA
 
 #define CFG_TUSB_OS                 OPT_OS_FREERTOS

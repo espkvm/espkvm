@@ -305,44 +305,6 @@ void profiles_init(void)
     }
 }
 
-/* @p key's number in @p o (a bool counts as 0 or 1), else @p fallback. */
-static int32_t int_or(const cJSON *o, const char *key, int32_t fallback)
-{
-    const cJSON *v = o ? cJSON_GetObjectItemCaseSensitive(o, key) : NULL;
-    if (cJSON_IsBool(v)) {
-        return cJSON_IsTrue(v) ? 1 : 0;
-    }
-    return cJSON_IsNumber(v) ? (int32_t)v->valuedouble : fallback;
-}
-
-/* Whether a profile's own values @p set, over Default's, leave the USB network room. */
-static bool set_fits_usb_net(const cJSON *set, int32_t legacy, int32_t pad)
-{
-    return kvm_usb_net_fits(int_or(set, "usb_legacy", legacy), int_or(set, "usb_pad", pad));
-}
-
-bool profiles_usb_net_conflict(int32_t legacy, int32_t pad, const cJSON *put, char *name,
-                               size_t cap)
-{
-    bool found = false;
-    lock();
-    for (uint8_t id = 1; id <= KVM_PROFILES_MAX && !found; id++) {
-        if (!s_p[id].used) {
-            continue;
-        }
-        const cJSON *set = s_p[id].set;
-        found = id == s_active && put
-                    ? !kvm_usb_net_fits(int_or(put, "usb_legacy", int_or(set, "usb_legacy", legacy)),
-                                        int_or(put, "usb_pad", int_or(set, "usb_pad", pad)))
-                    : !set_fits_usb_net(set, legacy, pad);
-        if (found) {
-            strlcpy(name, s_p[id].name, cap);
-        }
-    }
-    unlock();
-    return found;
-}
-
 bool kvm_profiles_usb_net_blocker(char *name, size_t cap)
 {
     const int32_t legacy = settings_default_int("usb_legacy");
@@ -358,29 +320,7 @@ bool kvm_profiles_usb_net_blocker(char *name, size_t cap)
     if (cap) {
         name[0] = '\0';
     }
-    return profiles_usb_net_conflict(legacy, pad, NULL, name, cap);
-}
-
-/* A profile's values must leave the USB network room while it is on, or until
-   turning it off is settled (see check_usb_net in kvm_settings.c). */
-static esp_err_t check_usb_net(const profile_t *p, char *err, size_t err_len)
-{
-    /* The hold first, as in kvm_settings.c. */
-    const bool on_trial = settings_usb_net_on_trial();
-    const bool on = settings_default_int("usb_net") != 0;
-    if ((!on && !on_trial) ||
-        set_fits_usb_net(p->set, settings_default_int("usb_legacy"),
-                         settings_default_int("usb_pad"))) {
-        return ESP_OK;
-    }
-    if (!on) {
-        strlcpy(err, KVM_USB_NET_HELD_MSG, err_len);
-        return ESP_ERR_INVALID_ARG;
-    }
-    snprintf(err, err_len,
-             "The USB network does not fit with the old BIOS keyboard or a pad-only gamepad, "
-             "which this profile has. Turn the USB network off first.");
-    return ESP_ERR_INVALID_ARG;
+    return false;
 }
 
 bool profiles_custom_active(void)
@@ -421,6 +361,17 @@ void profiles_reset(void)
 uint8_t kvm_profiles_active(void)
 {
     return s_active;
+}
+
+void kvm_profiles_active_name(char *out, size_t cap)
+{
+    if (!cap) {
+        return;
+    }
+    lock();
+    strlcpy(out, s_active == KVM_PROFILE_DEFAULT || !s_p[s_active].used ? "Default" : s_p[s_active].name,
+            cap);
+    unlock();
 }
 
 bool kvm_profiles_manual(void)
@@ -647,12 +598,6 @@ esp_err_t kvm_profiles_create(const char *json, uint8_t *id, bool *reboot, char 
         cJSON_AddItemToObject(p.set, v->string, v);
     }
     cJSON_Delete(extra);
-    res = check_usb_net(&p, err, err_len);
-    if (res != ESP_OK) {
-        unlock();
-        cJSON_Delete(p.set);
-        return res;
-    }
     s_p[free_id] = p;
     res = save_profile(free_id);
     bool *changed = NULL;
@@ -718,9 +663,6 @@ esp_err_t kvm_profiles_update(const char *json, bool *reboot, char *err, size_t 
         }
     }
     cJSON_Delete(body);
-    if (res == ESP_OK) {
-        res = check_usb_net(&next, err, err_len);
-    }
     if (res != ESP_OK) {
         unlock();
         cJSON_Delete(next.set);

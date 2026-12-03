@@ -72,3 +72,12 @@ endif()
 # Pass tusb_config.h from this component to TinyUSB
 idf_component_get_property(tusb_lib ${tinyusb_name} COMPONENT_LIB)
 target_include_directories(${tusb_lib} PRIVATE "include")
+
+# ESP-KVM fork: the USB network's transfer buffers go to PSRAM (tusb_config.h,
+# KVM_TUSB_NCM_PSRAM). They are 8 KB the device pays whether the network is on
+# or not, and internal RAM is the tight one. Only this file: every other class
+# keeps its buffers in internal RAM.
+idf_component_get_property(tusb_dir ${tinyusb_name} COMPONENT_DIR)
+set_source_files_properties("${tusb_dir}/src/class/net/ncm_device.c"
+                            TARGET_DIRECTORY ${tusb_lib}
+                            PROPERTIES COMPILE_DEFINITIONS "KVM_TUSB_NCM_PSRAM=1")

@@ -41,6 +41,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
+#include "lwip/inet.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mdns.h"
@@ -85,6 +86,7 @@ static esp_timer_handle_t s_retry_timer;
 static uint32_t s_retry_us = USB_NET_RETRY_US; /* the TinyUSB task's */
 static esp_timer_handle_t s_link_timer;
 static char s_host_mac[13];
+static const char *volatile s_dropped = ""; /* usb_net_status_t.dropped */
 static bool s_mdns_on;
 
 static void drain(void *arg);
@@ -319,6 +321,23 @@ const usbd_class_driver_t usb_net_driver = {
     .sof = NULL,
 };
 
+/* esp_netif_find_if: another interface whose subnet overlaps the lease in
+ * @p ctx (an esp_netif_ip_info_t). */
+static bool overlaps(esp_netif_t *netif, void *ctx)
+{
+    const esp_netif_ip_info_t *lease = ctx;
+    esp_netif_ip_info_t info;
+    /* Only a link that is up: a static address on an Ethernet port with no
+     * cable in routes nothing. If it comes up later, on_got_ip lets go. */
+    if (netif == s_netif || !esp_netif_is_netif_up(netif) ||
+        esp_netif_get_ip_info(netif, &info) != ESP_OK || !info.ip.addr) {
+        return false;
+    }
+    /* The wider of the two masks decides: either subnet holding the other. */
+    const uint32_t mask = info.netmask.addr & lease->netmask.addr;
+    return (info.ip.addr & mask) == (lease->ip.addr & mask);
+}
+
 static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
@@ -326,8 +345,51 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)id;
     const ip_event_got_ip_t *e = data;
     if (e->esp_netif != s_netif) {
+        /* Ethernet or Wi-Fi got an address after the cable did: if it is the
+         * cable's subnet, the cable lets go of its address (see below). */
+        esp_netif_ip_info_t mine;
+        if (s_netif && esp_netif_get_ip_info(s_netif, &mine) == ESP_OK && mine.ip.addr) {
+            const uint32_t mask = mine.netmask.addr & e->ip_info.netmask.addr;
+            if ((mine.ip.addr & mask) == (e->ip_info.ip.addr & mask)) {
+                ESP_LOGW(TAG, "let go of " IPSTR ": Ethernet or Wi-Fi is now on the same subnet",
+                         IP2STR(&mine.ip));
+                s_dropped = "subnet";
+                (void)esp_netif_dhcpc_stop(s_netif);
+                const esp_netif_ip_info_t none = {0};
+                (void)esp_netif_set_ip_info(s_netif, &none);
+            }
+        }
         return;
     }
+    /* The target runs the DHCP server here, so it picks this address. Never
+     * one the device gives a meaning: the tailnet's 100.64.0.0/10, or the
+     * hotspot's 192.168.4.0/24, where the device is 192.168.4.1; and never one
+     * in a subnet Ethernet or Wi-Fi is on already. Dropped, the
+     * link stays up with no address, and the target's next offer is checked
+     * the same way when the link comes up again. */
+    const uint32_t a = ntohl(e->ip_info.ip.addr);
+    const char *why = NULL;
+    if ((a & 0xFFC00000u) == 0x64400000u) {
+        why = "it is in the tailnet's range";
+        s_dropped = "range";
+    } else if ((a & 0xFFFFFF00u) == 0xC0A80400u) {
+        why = "it is in the hotspot's range";
+        s_dropped = "range";
+    } else if (esp_netif_find_if(overlaps, (void *)&e->ip_info)) {
+        /* The same subnet on Ethernet or Wi-Fi as well: the routes would send
+         * that network's traffic down the cable, or the cable's onto it. */
+        why = "Ethernet or Wi-Fi is on the same subnet; give the target's sharing another range";
+        s_dropped = "subnet";
+    }
+    if (why) {
+        ESP_LOGW(TAG, "ignored the address " IPSTR " from the target: %s", IP2STR(&e->ip_info.ip),
+                 why);
+        (void)esp_netif_dhcpc_stop(s_netif);
+        const esp_netif_ip_info_t none = {0};
+        (void)esp_netif_set_ip_info(s_netif, &none);
+        return;
+    }
+    s_dropped = "";
     const char *hostname = kvm_setting_str("net_hostname");
     if (!hostname || !hostname[0]) {
         hostname = CONFIG_KVM_MDNS_HOSTNAME;
@@ -369,10 +431,11 @@ const char *usb_net_host_mac(void)
 
 void usb_net_status(usb_net_status_t *out)
 {
-    *out = (usb_net_status_t){0};
+    *out = (usb_net_status_t){.dropped = ""};
     if (!s_netif) {
         return;
     }
+    out->dropped = s_dropped;
     out->present = true;
     out->up = atomic_load(&s_up);
     out->active = esp_netif_get_default_netif() == s_netif;
@@ -440,6 +503,9 @@ esp_err_t usb_net_init(void)
     ESP_GOTO_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_got_ip, NULL),
                       fail, TAG, "ip ev");
     handler = true;
+    /* The Wi-Fi station's lease too, for the subnet check in on_got_ip. */
+    ESP_GOTO_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL),
+                      fail, TAG, "ip ev");
     s_netif = netif;
     esp_netif_action_start(s_netif, NULL, 0, NULL);
     ESP_LOGI(TAG, "network over USB: this end %02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1],
@@ -449,6 +515,7 @@ esp_err_t usb_net_init(void)
 fail:
     if (handler) {
         (void)esp_event_handler_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_got_ip);
+        (void)esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip);
     }
     if (netif) {
         esp_netif_destroy(netif);
@@ -498,7 +565,7 @@ void usb_net_suspend(bool suspended)
 
 void usb_net_status(usb_net_status_t *out)
 {
-    *out = (usb_net_status_t){0};
+    *out = (usb_net_status_t){.dropped = ""};
 }
 
 #endif

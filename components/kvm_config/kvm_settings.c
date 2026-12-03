@@ -907,11 +907,13 @@ bool settings_usb_net_on_trial(void)
 }
 
 /*
- * With the USB network on, no profile may leave it out: the old BIOS keyboard
- * and a gamepad alone take the whole port, and a device reached only over the
- * cable would be cut off at the next restart, or when a profile is picked for
- * the target, with no way back. Default counts as a profile, and the request
- * goes into the active one for the settings profiles hold.
+ * With the USB network on, Default may not leave it out: the old BIOS keyboard
+ * and a gamepad alone take the whole port, and Default is what the device
+ * falls back to, so a device reached only over the cable would be cut off with
+ * no way back. Other profiles may: while one with such a mode is active, the
+ * network is left out of the port (kvm_usb_fns_from_settings), and it comes
+ * back with the next profile. A target that needs those modes, a game console
+ * or an old BIOS, does not share a network over USB anyway.
  *
  * Turning it off counts only once that is settled: not in the save that turns
  * it off, and not while undoing a network change on trial would turn it back
@@ -935,19 +937,25 @@ static esp_err_t check_usb_net(const cJSON *root, char *err, size_t err_len)
     if (!net && !held) {
         return ESP_OK;
     }
-    char name[48] = "Default";
-    if (kvm_usb_net_fits(legacy, pad) &&
-        !profiles_usb_net_conflict(legacy, pad, custom ? root : NULL, name, sizeof(name))) {
+    if (kvm_usb_net_fits(legacy, pad)) {
         return ESP_OK;
     }
     if (held) {
         return refuse(KVM_USB_NET_HELD_MSG, err, err_len);
     }
+    /* Say what to change: the profile when the network is being turned on, the
+     * network when it is on already and the keyboard or gamepad is changing. */
     char msg[KVM_SETTINGS_ERR_LEN];
-    snprintf(msg, sizeof(msg),
-             "The USB network does not fit with the old BIOS keyboard or a pad-only gamepad, "
-             "which profile \"%s\" has. Turn the USB network off first.",
-             name);
+    if (!was) {
+        snprintf(msg, sizeof(msg),
+                 "Default uses the old BIOS keyboard or a pad-only gamepad, which take the whole "
+                 "USB port. Change that in Default first, then turn the USB network on.");
+    } else {
+        snprintf(msg, sizeof(msg),
+                 "The USB network does not fit with the old BIOS keyboard or a pad-only gamepad "
+                 "in Default. Turn the USB network off first, or pick that mode in another "
+                 "profile.");
+    }
     return refuse(msg, err, err_len);
 }
 
@@ -986,6 +994,33 @@ static esp_err_t check_usb(const cJSON *root, char *err, size_t err_len)
         return refuse(msg, err, err_len);
     }
     return check_usb_net(root, err, err_len);
+}
+
+/*
+ * The network over the target's cable puts the target on a network with the
+ * console. Without a password the target, which may be the machine being
+ * rescued and not to be trusted, would have the console to itself: so the two
+ * never go together, whichever of them is changed.
+ */
+static esp_err_t check_usb_net_auth(const cJSON *root, char *err, size_t err_len)
+{
+    if (!cJSON_GetObjectItemCaseSensitive(root, "usb_net") &&
+        !cJSON_GetObjectItemCaseSensitive(root, "sec_auth")) {
+        return ESP_OK;
+    }
+    if (find_index("usb_net") < 0 || find_index("sec_auth") < 0) {
+        return ESP_OK; /* a build without one of them */
+    }
+    lock();
+    const int32_t net = resulting_by_key(root, "usb_net");
+    const int32_t auth = resulting_by_key(root, "sec_auth");
+    unlock();
+    if (net && !auth) {
+        return refuse("The USB network needs the console's login on: without it the target would "
+                      "reach the console with no password.",
+                      err, err_len);
+    }
+    return ESP_OK;
 }
 
 esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
@@ -1078,6 +1113,9 @@ esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
     esp_err_t pin_err = check_pins(root, err, err_len);
     if (pin_err == ESP_OK) {
         pin_err = check_usb(root, err, err_len);
+    }
+    if (pin_err == ESP_OK) {
+        pin_err = check_usb_net_auth(root, err, err_len);
     }
     if (pin_err != ESP_OK) {
         cJSON_Delete(root);

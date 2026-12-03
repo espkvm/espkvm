@@ -1419,8 +1419,8 @@ static const kvm_setting_t s_settings[] = {
                 "sharing: not in its BIOS, while it restarts or after it crashes, so "
                 "keep another way in for those. Uses the endpoints of the serial "
                 "port over USB or the gamepad, so it may not fit with all of them, and not "
-                "with the old BIOS keyboard or a pad-only gamepad. Takes effect after a "
-                "restart.",
+                "with the old BIOS keyboard or a pad-only gamepad. Needs Require login on, "
+                "since the target reaches the console over it. Takes effect after a restart.",
         .def = 0, .requires_cap = KVM_CAP_HID, .flags = KVM_SF_REBOOT,
     },
 #endif
