@@ -8,7 +8,8 @@
  * replaces, in NVS, so they survive the restart most of these settings need.
  * The trial starts when the change takes effect: at once for the live ones
  * (Tailscale, WireGuard), at the next boot for the rest. It ends well when
- * the device is back - the gateway answers, and the VPN is up where the change
+ * the device is back - the gateway answers, on a link other than the
+ * target's USB cable (net_health.h), and the VPN is up where the change
  * touched it or came over it - or when somebody signs in to the console from
  * 30 s after the change on. After 10 minutes without either, the old values go
  * back and the device restarts. Only the first change of a run of them is
@@ -50,6 +51,9 @@
 #include "kvm_settings.h"
 #include "kvm_ts.h"
 #include "kvm_wg.h"
+#include "net_health.h"
+#include "net_snap.h"
+#include "usb_net.h"
 #include "web_priv.h"
 #include "wifi.h"
 #include "kvm_task.h"
@@ -79,7 +83,7 @@ static const char *const LINK_KEYS[] = {
     "net_mode",       "wifi_ssid",       "wifi_pass",       "wifi2_ssid",  "wifi2_pass",
     "wifi3_ssid",     "wifi3_pass",      "ts_enable",       "ts_auth_key", "ts_hostname",
     "ts_control_url", "ts_control_port", "ts_ctrl_tls",     "wg_enable",   "wg_address",
-    "wg_private_key", "wg_peer_key",     "wg_endpoint",
+    "wg_private_key", "wg_peer_key",     "wg_endpoint",     "usb_net",
 };
 #define LINK_KEY_COUNT (sizeof(LINK_KEYS) / sizeof(LINK_KEYS[0]))
 
@@ -90,11 +94,19 @@ static volatile uint8_t s_trial_via; /* the running trial's VIA_* */
 static volatile int64_t s_seen_us;     /* the last signed-in request */
 static volatile int64_t s_seen_vpn_us; /* the last one over a VPN, during a via trial */
 static char s_rev[160];
+/* A change on trial takes effect only at the next restart: until then, being
+ * reachable proves nothing about it. RAM, so the restart clears it. */
+static bool s_awaits_restart;
+bool kvm_net_guard_restores_usb_net(void)
+{
+    return net_snap_holds_usb_net();
+}
 
 /* What the PUT in progress changes; the HTTP server runs one request at a time. */
 static struct {
     bool changes;
-    bool live; /* a change takes effect without a restart */
+    bool live;       /* a change takes effect without a restart */
+    bool at_restart; /* a change takes effect at the next restart */
     uint8_t areas;
     uint8_t via;
     char *snap;
@@ -120,15 +132,6 @@ static int area_of(const char *key)
         return AREA_WG;
     }
     return AREA_NET;
-}
-
-static void value_str(const kvm_setting_t *d, char *out, size_t cap)
-{
-    if (d->type == KVM_VT_STR) {
-        snprintf(out, cap, "%s", kvm_setting_str(d->key));
-    } else {
-        snprintf(out, cap, "%ld", (long)kvm_setting_int(d->key));
-    }
 }
 
 /* ---- the path a request came by ------------------------------------------ */
@@ -229,17 +232,24 @@ static bool gateway_answers(esp_netif_t *nif)
     return idx >= 0;
 }
 
+static bool default_gateway_answers(void)
+{
+    return gateway_answers(esp_netif_get_default_netif());
+}
+
+static bool ipv6_routable(void)
+{
+    return kvm_ipv6_routable(NULL, 0); /* an IPv6-only network */
+}
+
 static bool net_ok(void)
 {
     kvm_wifi_status_t w;
     kvm_wifi_status(&w);
-    if (w.mode == KVM_NET_WIFI_AP) {
-        return w.up; /* its own hotspot: nothing further to reach */
-    }
-    if (gateway_answers(esp_netif_get_default_netif())) {
-        return true;
-    }
-    return kvm_ipv6_routable(NULL, 0); /* an IPv6-only network */
+    usb_net_status_t usb;
+    usb_net_status(&usb);
+    return net_health_on_network(w.mode == KVM_NET_WIFI_AP, w.up, usb.active,
+                                 default_gateway_answers, ipv6_routable);
 }
 
 static bool ts_up(void)
@@ -312,7 +322,8 @@ static void trial_clear(void)
     portEXIT_CRITICAL(&s_lock);
 }
 
-static void nvs_forget_trial(void)
+/* The snapshot leaves NVS; the USB network hold stays (net_snap.h). */
+static void nvs_erase_trial(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
@@ -324,8 +335,15 @@ static void nvs_forget_trial(void)
     }
 }
 
+static void nvs_forget_trial(void)
+{
+    net_snap_release();
+    nvs_erase_trial();
+}
+
 void kvm_net_guard_forget(void)
 {
+    s_awaits_restart = false;
     nvs_forget_trial();
     trial_clear();
 }
@@ -378,7 +396,7 @@ void kvm_net_guard_before_put(const char *json, httpd_req_t *req)
             continue;
         }
         char cur[160];
-        value_str(d, cur, sizeof(cur));
+        net_snap_value_str(d, cur, sizeof(cur));
         cJSON_AddStringToObject(snap, d->key, cur);
 
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(in, d->key);
@@ -397,7 +415,9 @@ void kvm_net_guard_before_put(const char *json, httpd_req_t *req)
         }
         s_put.changes = true;
         s_put.areas |= (uint8_t)area_of(d->key);
-        if (!(d->flags & KVM_SF_REBOOT)) {
+        if (d->flags & KVM_SF_REBOOT) {
+            s_put.at_restart = true;
+        } else {
             s_put.live = true;
         }
     }
@@ -426,6 +446,9 @@ void kvm_net_guard_after_put(bool applied)
     if (err == ESP_OK) {
         if (!old) {
             err = nvs_set_str(h, KEY_SNAP, s_put.snap); /* the first change keeps the way back */
+            if (err == ESP_OK) {
+                net_snap_hold(s_put.snap);
+            }
         }
         if (err == ESP_OK) {
             err = nvs_set_u8(h, KEY_AREAS, areas | s_put.areas);
@@ -443,12 +466,14 @@ void kvm_net_guard_after_put(bool applied)
         ESP_LOGE(TAG, "could not keep the old network settings (%s); this change is not on trial",
                  esp_err_to_name(err));
     } else if (s_put.live) {
+        s_awaits_restart |= s_put.at_restart;
         trial_arm(via | s_put.via);
         ESP_LOGW(TAG, "network change on trial for %d s%s", TRIAL_S,
                  s_put.via == VIA_TS   ? " (made over Tailscale)"
                  : s_put.via == VIA_WG ? " (made over WireGuard)"
                                        : "");
     } else {
+        s_awaits_restart = true;
         ESP_LOGW(TAG, "network change goes on trial for %d s after the restart", TRIAL_S);
     }
     free(s_put.snap);
@@ -457,6 +482,12 @@ void kvm_net_guard_after_put(bool applied)
 
 static void trial_keep(const char *why)
 {
+    if (s_awaits_restart) {
+        /* The snapshot stays: the trial starts again after the restart. */
+        trial_clear();
+        ESP_LOGW(TAG, "network change kept for now (%s); on trial again after the restart", why);
+        return;
+    }
     nvs_forget_trial();
     /* A change that worked: the note about an older revert is history now. */
     nvs_handle_t h;
@@ -473,32 +504,12 @@ static void trial_keep(const char *why)
 static void trial_revert(uint8_t areas)
 {
     char *snap = snap_load(NULL, NULL);
-    cJSON *o = snap ? cJSON_Parse(snap) : NULL;
-    free(snap);
-    /* Forgotten first: whatever happens next, the device must not come back
-     * up and revert again. */
-    nvs_forget_trial();
+    /* Erased first: whatever happens next, the device must not come back up
+     * and revert again. The hold goes only once the values are back. */
+    nvs_erase_trial();
     trial_clear();
-    int put_back = 0;
-    for (const cJSON *it = o ? o->child : NULL; it; it = it->next) {
-        const kvm_setting_t *d = it->string ? kvm_setting_find(it->string) : NULL;
-        if (!d || !cJSON_IsString(it)) {
-            continue;
-        }
-        char cur[160];
-        value_str(d, cur, sizeof(cur));
-        if (strcmp(cur, it->valuestring) == 0) {
-            continue;
-        }
-        const esp_err_t err = d->type == KVM_VT_STR ? kvm_setting_set_str(d->key, it->valuestring)
-                                                    : kvm_setting_set_int(d->key, atoi(it->valuestring));
-        if (err == ESP_OK) {
-            put_back++;
-        } else {
-            ESP_LOGE(TAG, "could not put %s back: %s", d->key, esp_err_to_name(err));
-        }
-    }
-    cJSON_Delete(o);
+    const int put_back = net_snap_put_back(snap);
+    free(snap);
     char what[48] = "";
     static const struct {
         uint8_t bit;
@@ -587,9 +598,22 @@ void kvm_net_guard_seen(httpd_req_t *req)
 
 /* ---- the watchdog --------------------------------------------------------- */
 
+static bool wifi_known(void)
+{
+    static const char *const keys[] = {"wifi_ssid", "wifi2_ssid", "wifi3_ssid"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        const char *ssid = kvm_setting_str(keys[i]);
+        if (ssid && ssid[0]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Whether a restart could help at all. Not for a cable that is out (a restart
- * will not plug it in) or the device's own hotspot (whoever uses it is next to
- * it), unless the Wi-Fi chip never came up. */
+ * will not plug it in), the device's own hotspot (whoever uses it is next to
+ * it), or a device used over the USB cable with nothing else set up
+ * (net_health_wd_station), unless the Wi-Fi chip never came up. */
 static bool wd_applies(void)
 {
     if (!kvm_setting_bool("net_watchdog")) {
@@ -611,7 +635,13 @@ static bool wd_applies(void)
         kvm_eth_link(&up, &mbps);
         return up;
     }
-    return true; /* a Wi-Fi station, or Ethernet with Wi-Fi as the backup */
+    /* A Wi-Fi station, or Ethernet with Wi-Fi as the backup. */
+    bool eth_up = false;
+    int mbps = 0;
+    kvm_eth_link(&eth_up, &mbps);
+    usb_net_status_t usb;
+    usb_net_status(&usb);
+    return net_health_wd_station(w.mode == KVM_NET_AUTO, eth_up, wifi_known(), usb.up);
 }
 
 static bool wd_healthy(void)
@@ -704,8 +734,10 @@ void kvm_net_guard_start(void)
         nvs_close(h);
     }
 
+    kvm_settings_usb_net_trial(kvm_net_guard_restores_usb_net);
     char *snap = snap_load(NULL, NULL);
     if (snap) {
+        net_snap_hold(snap);
         free(snap);
         uint8_t via = 0;
         free(snap_load(NULL, &via));

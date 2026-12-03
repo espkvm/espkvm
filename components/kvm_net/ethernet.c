@@ -100,20 +100,20 @@ esp_err_t kvm_wol_send(const char *mac)
  */
 static kvm_net_ip4_identity_cb_t s_ip4_cb;
 /* One per link: in "auto" both get a lease at boot, seconds apart. */
-static volatile bool s_ip4_busy[2];
+static volatile bool s_ip4_busy[KVM_IP4_LINKS];
 
 typedef struct {
-    bool backup;
+    int link;
     char ip[16];
 } ip4_job_t;
 
 static void ip4_identity_task(void *arg)
 {
     ip4_job_t *job = (ip4_job_t *)arg;
-    if (s_ip4_cb && s_ip4_cb(job->ip, job->backup)) {
+    if (s_ip4_cb && s_ip4_cb(job->ip, job->link)) {
         ESP_LOGI(TAG, "recorded for the certificate; it names this address from the next restart");
     }
-    s_ip4_busy[job->backup] = false;
+    s_ip4_busy[job->link] = false;
     free(job);
     vTaskDelete(NULL);
 }
@@ -123,20 +123,20 @@ void kvm_net_set_ip4_identity_cb(kvm_net_ip4_identity_cb_t cb)
     s_ip4_cb = cb;
 }
 
-void kvm_net_record_ip4(const char *ip, bool backup)
+void kvm_net_record_ip4(const char *ip, int link)
 {
-    if (!s_ip4_cb || s_ip4_busy[backup] || !ip || !ip[0]) {
+    if (!s_ip4_cb || link < 0 || link >= KVM_IP4_LINKS || s_ip4_busy[link] || !ip || !ip[0]) {
         return;
     }
     ip4_job_t *job = calloc(1, sizeof(*job));
     if (!job) {
         return;
     }
-    job->backup = backup;
+    job->link = link;
     strlcpy(job->ip, ip, sizeof(job->ip));
-    s_ip4_busy[backup] = true;
+    s_ip4_busy[link] = true;
     if (xTaskCreate(ip4_identity_task, "ip4_ident", 4096, job, 4, NULL) != pdPASS) {
-        s_ip4_busy[backup] = false;
+        s_ip4_busy[link] = false;
         free(job); /* the next lease or the next boot tries again */
     }
 }
@@ -152,6 +152,9 @@ static void eth_on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *da
     (void)base;
     (void)id;
     ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
+    if (e->esp_netif != s_eth_netif) {
+        return; /* the USB network reports its lease as Ethernet too (usb_net.c) */
+    }
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&e->ip_info.ip));
     /* The scheme the server is actually listening on: printing http:// while
      * port 80 only redirects sends the reader through an extra hop. */
@@ -160,7 +163,7 @@ static void eth_on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *da
              kvm_setting_str("net_hostname"));
     char text[16];
     snprintf(text, sizeof(text), IPSTR, IP2STR(&e->ip_info.ip));
-    kvm_net_record_ip4(text, false);
+    kvm_net_record_ip4(text, KVM_IP4_MAIN);
 }
 
 /* Live link state, so the console can show whether the cable is up and at what

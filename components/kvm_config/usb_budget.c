@@ -31,6 +31,8 @@ static const fn_cost_t k_cost[KVM_USB_FN_COUNT] = {
     /* isochronous OUT only: 6 frames a microframe, or 1 ms of 48 kHz stereo */
     [KVM_USB_FN_SPEAKER] = {"speaker", {{0}}, {{28, 196}}},
     [KVM_USB_FN_VIDEO] = {"USB screen sharing", {BULK}, {BULK}},
+    /* like the serial port: 16 bytes is the speed-change notification whole */
+    [KVM_USB_FN_NET] = {"USB network", {{16, 16}, BULK}, {BULK}},
 };
 
 #define EP0_SIZE 64
@@ -97,8 +99,14 @@ void kvm_usb_budget(uint32_t fns, bool high_speed, kvm_usb_budget_t *out)
     out->fits = in <= KVM_USB_IN_EPS && out->fifo_used <= KVM_USB_FIFO_WORDS;
 }
 
+bool kvm_usb_net_fits(int legacy, int pad)
+{
+    return kvm_usb_fns_from_settings(legacy, pad, 0, 0, 0, false, 1) &
+           KVM_USB_FN_BIT(KVM_USB_FN_NET);
+}
+
 uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int speaker,
-                                   bool video)
+                                   bool video, int net)
 {
     const bool pad_alone = pad == 2 || pad == 4 || pad == 5;
     if (pad_alone) {
@@ -123,13 +131,17 @@ uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int
     if (video) {
         fns |= KVM_USB_FN_BIT(KVM_USB_FN_VIDEO);
     }
+    if (net) {
+        fns |= KVM_USB_FN_BIT(KVM_USB_FN_NET);
+    }
     return fns;
 }
 
 uint32_t kvm_usb_budget_trim(uint32_t fns, bool high_speed, uint32_t *dropped)
 {
     static const kvm_usb_fn_t order[] = {
-        KVM_USB_FN_VIDEO, KVM_USB_FN_SERIAL, KVM_USB_FN_SPEAKER, KVM_USB_FN_PAD, KVM_USB_FN_MSC,
+        KVM_USB_FN_VIDEO, KVM_USB_FN_SERIAL, KVM_USB_FN_SPEAKER,
+        KVM_USB_FN_PAD,   KVM_USB_FN_MSC,    KVM_USB_FN_NET,
     };
     uint32_t gone = 0;
     kvm_usb_budget_t b;

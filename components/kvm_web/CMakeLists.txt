@@ -20,6 +20,7 @@ idf_component_register(
         "fw_version.c"
         "ota_trial.c"
         "net_guard.c"
+        "net_snap.c"
         "mem_guard.c"
         "record_api.c"
         "totp.c"

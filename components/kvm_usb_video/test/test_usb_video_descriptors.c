@@ -9,6 +9,7 @@
 #include "usb_video_driver.h"
 #include "class/cdc/cdc.h"
 #include "class/msc/msc.h"
+#include "class/net/net_device.h"
 #include "xinput.h"
 #include "usb_budget.h"
 
@@ -162,14 +163,15 @@ static void check_restart_without_timer(void)
     assert(!finish_initial_reattach() && attaches == attaches_before_restart);
 }
 
-static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools, bool audio)
+static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools, bool audio,
+                  bool net)
 {
     uint8_t *desc = fs ? s_fs_config_descriptor : s_hs_config_descriptor;
     uint8_t *without = fs ? s_fs_config_without_video : s_hs_config_without_video;
     /* usb_pad: 1 = HORI pad next to the keyboard, 2 = alone */
     const int pad_setting = pad == PAD_ADDED ? 1 : pad == PAD_ALONE ? 2 : 0;
     const uint32_t fns = kvm_usb_budget_trim(
-        kvm_usb_fns_from_settings(keyboard, pad_setting, media, tools, audio, true), true, NULL);
+        kvm_usb_fns_from_settings(keyboard, pad_setting, media, tools, audio, true, net), true, NULL);
     const bool video = !keyboard && pad != PAD_ALONE && (fns & KVM_USB_FN_BIT(KVM_USB_FN_VIDEO));
     const size_t len = build_config_descriptor(desc, fs, keyboard, pad, fns, true);
     const size_t without_len = build_config_descriptor(without, fs, keyboard, pad, fns, false);
@@ -179,7 +181,8 @@ static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools
     assert(len == without_len + (video ? 23 : 0));
     assert(!memcmp(desc + desc[0], without + without[0], without_len - without[0]));
     bool seen[256] = {false};
-    unsigned interfaces = 0, in_count = 1, video_endpoints = 0, cdc_endpoints = 0;
+    unsigned interfaces = 0, in_count = 1, video_endpoints = 0, cdc_endpoints = 0, net_endpoints = 0;
+    uint8_t comm_subclass = 0; /* the CDC function the next data interface belongs to */
     unsigned rx_packet = CFG_TUD_ENDPOINT0_SIZE;
     unsigned tx_words = CFG_TUD_ENDPOINT0_SIZE / 4;
     uint8_t interface_class = 0;
@@ -192,6 +195,9 @@ static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools
                 assert(block[2] == interfaces++);
             }
             interface_class = block[5];
+            if (interface_class == TUSB_CLASS_CDC) {
+                comm_subclass = block[6];
+            }
             video_interface = interface_class == TUSB_CLASS_VENDOR_SPECIFIC &&
                               block[6] == USB_VIDEO_SUBCLASS && block[7] == USB_VIDEO_PROTOCOL;
             if (video_interface) {
@@ -213,18 +219,26 @@ static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools
                 video_endpoints |= (address & 0x80) ? 2 : 1;
             } else if (interface_class == TUSB_CLASS_CDC) {
                 assert((address & 0x80) && block[3] == TUSB_XFER_INTERRUPT && packet == 16);
-                cdc_endpoints |= 4;
+                *(comm_subclass == CDC_COMM_SUBCLASS_NETWORK_CONTROL_MODEL ? &net_endpoints
+                                                                           : &cdc_endpoints) |= 4;
             } else if (interface_class == TUSB_CLASS_CDC_DATA) {
                 assert(block[3] == TUSB_XFER_BULK && packet == (fs ? 64 : 512));
-                cdc_endpoints |= (address & 0x80) ? 2 : 1;
+                *(comm_subclass == CDC_COMM_SUBCLASS_NETWORK_CONTROL_MODEL ? &net_endpoints
+                                                                           : &cdc_endpoints) |=
+                    (address & 0x80) ? 2 : 1;
             }
         }
     }
     assert(interfaces == desc[4]);
     assert(cdc_endpoints == ((fns & KVM_USB_FN_BIT(KVM_USB_FN_SERIAL)) ? 7 : 0));
+    assert(net_endpoints == ((fns & KVM_USB_FN_BIT(KVM_USB_FN_NET)) ? 7 : 0));
+    /* a network asked for next to the keyboard is there unless the budget took it */
+    if (net && !keyboard && pad != PAD_ALONE) {
+        assert(fns & KVM_USB_FN_BIT(KVM_USB_FN_NET));
+    }
     if (video_endpoints != (video ? 3 : 0)) {
-        fprintf(stderr, "USB video endpoints missing or unexpected: fs=%d keyboard=%d pad=%d media=%d tools=%d audio=%d\n",
-                fs, keyboard, pad, media, tools, audio);
+        fprintf(stderr, "USB video endpoints missing or unexpected: fs=%d keyboard=%d pad=%d media=%d tools=%d audio=%d net=%d\n",
+                fs, keyboard, pad, media, tools, audio, net);
     }
     assert(video_endpoints == (video ? 3 : 0));
     /* calc_device_grxfsiz includes two RX status words per endpoint number.
@@ -245,15 +259,23 @@ static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools
 int main(void)
 {
     for (unsigned fs = 0; fs <= 1; ++fs) {
-        check(fs, false, PAD_OFF, false, false, false);
-        check(fs, false, PAD_OFF, false, true, false);
-        check(fs, false, PAD_OFF, true, true, false);
-        check(fs, false, PAD_OFF, true, true, true);
-        check(fs, false, PAD_ADDED, true, false, true);
+        check(fs, false, PAD_OFF, false, false, false, false);
+        check(fs, false, PAD_OFF, false, true, false, false);
+        check(fs, false, PAD_OFF, true, true, false, false);
+        check(fs, false, PAD_OFF, true, true, true, false);
+        check(fs, false, PAD_ADDED, true, false, true, false);
         /* 7 IN endpoints without screen sharing, which steps aside */
-        check(fs, false, PAD_ADDED, true, true, true);
-        check(fs, true, PAD_OFF, false, false, false);
-        check(fs, false, PAD_ALONE, false, false, false);
+        check(fs, false, PAD_ADDED, true, true, true, false);
+        check(fs, true, PAD_OFF, false, false, false, false);
+        check(fs, false, PAD_ALONE, false, false, false, false);
+        /* the USB network: alone, with screen sharing, and where the serial
+         * port has to step aside for it */
+        check(fs, false, PAD_OFF, false, false, false, true);
+        check(fs, false, PAD_OFF, true, false, true, true);
+        check(fs, false, PAD_OFF, true, true, true, true);
+        check(fs, false, PAD_ADDED, true, true, true, true);
+        check(fs, true, PAD_OFF, false, false, false, true);
+        check(fs, false, PAD_ALONE, false, false, false, true);
     }
     check_reconnect();
     check_restart_without_timer();

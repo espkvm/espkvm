@@ -11,7 +11,14 @@
  *    "eps":[[1,0],[1,0],...],                IN and OUT endpoints of each
  *    "sets":[[0,276],[1,296],...],           IN endpoints and bytes for every
  *                                            mask, indexed by the mask
- *    "on":11,"leftOut":0}                    since boot
+ *    "on":11,"leftOut":0,                    since boot
+ *    "netHeld":false,                        a network change on trial would
+ *                                            turn the USB network back on if
+ *                                            undone: until it is kept, what
+ *                                            leaves the network out is refused
+ *    "netBlockedBy":""}                      a saved profile that leaves the
+ *                                            USB network no room, so turning
+ *                                            it on is refused; "" when none
  *
  * The console weighs a change before it is made from "sets", so the FIFO math
  * stays in usb_budget.c only.
@@ -19,8 +26,11 @@
 #include <stdlib.h>
 
 #include "cJSON.h"
+#include "sdkconfig.h"
 
 #include "kvm_auth.h"
+#include "kvm_net_guard.h"
+#include "kvm_profiles.h"
 #include "usb_budget.h"
 #include "usb_hid.h"
 #include "web_priv.h"
@@ -53,6 +63,13 @@ static esp_err_t usb_get(httpd_req_t *req)
     usb_hid_functions(&on, &left_out);
     cJSON_AddNumberToObject(root, "on", on);
     cJSON_AddNumberToObject(root, "leftOut", left_out);
+#if CONFIG_KVM_ENABLE_USB_NET
+    /* Left out where the build has no USB network: nothing to hold or block. */
+    cJSON_AddBoolToObject(root, "netHeld", kvm_net_guard_restores_usb_net());
+    char blocker[48];
+    (void)kvm_profiles_usb_net_blocker(blocker, sizeof(blocker));
+    cJSON_AddStringToObject(root, "netBlockedBy", blocker);
+#endif
 
     char *s = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);

@@ -23,7 +23,11 @@
 extern "C" {
 #endif
 
-/** The USB functions, in the order they go into the descriptor. */
+/**
+ * The USB functions. Bit numbers are part of the REST API (GET /api/v1/usb)
+ * and the console, so a new function is added at the end. The descriptor puts
+ * them in this order except that screen sharing goes last (usb_hid.c).
+ */
 typedef enum {
     KVM_USB_FN_KEYBOARD = 0,
     KVM_USB_FN_POINTER,   /**< absolute mouse + media keys */
@@ -33,6 +37,7 @@ typedef enum {
     KVM_USB_FN_SERIAL,    /**< serial port (CDC ACM) */
     KVM_USB_FN_SPEAKER,   /**< sound from the target (UAC2) */
     KVM_USB_FN_VIDEO,     /**< USB screen sharing */
+    KVM_USB_FN_NET,       /**< network over USB (CDC NCM) */
     KVM_USB_FN_COUNT,
 } kvm_usb_fn_t;
 
@@ -71,15 +76,24 @@ void kvm_usb_budget(uint32_t fns, bool high_speed, kvm_usb_budget_t *out);
  * @param serial   usb_serial, 0 = off
  * @param speaker  aud_usb
  * @param video    whether this firmware has USB screen sharing
+ * @param net      usb_net
  */
 uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int speaker,
-                                   bool video);
+                                   bool video, int net);
+
+/**
+ * Whether the old BIOS keyboard (@p legacy) and the gamepad choice (@p pad)
+ * leave the USB network room on the port: not with either of them alone.
+ */
+bool kvm_usb_net_fits(int legacy, int pad);
 
 /**
  * Drop functions until the set fits, in this order: USB screen sharing, then
- * the serial port, the speaker, the gamepad, virtual media. The keyboard and
- * mice always stay. A stored set can be over the limit after an update or a
- * profile switch, and the target must never lose its keyboard over it.
+ * the serial port, the speaker, the gamepad, virtual media, the USB network.
+ * The keyboard and mice always stay. A stored set can be over the limit after
+ * an update or a profile switch, and the target must never lose its keyboard
+ * over it. The network goes last because it may be the only way to reach the
+ * device.
  * @param dropped  set to the functions taken out; may be NULL
  */
 uint32_t kvm_usb_budget_trim(uint32_t fns, bool high_speed, uint32_t *dropped);

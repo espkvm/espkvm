@@ -89,11 +89,13 @@ bool kvm_tls_set_tailnet(const char *ip, const char *fqdn);
  * Record the IPv4 address the device was given by DHCP, so the certificate can
  * name it from the next restart. Returns true if it changed anything.
  *
- * A no-op when the address is static: that one is named from the setting
- * already, and is known before the network is even up. @p backup is the WiFi
- * station standing by in net_mode "auto"; its lease is named as well.
+ * A no-op when Ethernet's address is static: that one is named from the
+ * setting already, and is known before the network is even up. @p link is one
+ * of kvm_net's KVM_IP4_*: the main link's lease, the WiFi station standing by
+ * in net_mode "auto", or the network over the target's USB cable; each is
+ * named.
  */
-bool kvm_tls_set_ip4(const char *ip, bool backup);
+bool kvm_tls_set_ip4(const char *ip, int link);
 
 bool kvm_tls_set_ip6(const char *global, const char *ula);
 

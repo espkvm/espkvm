@@ -44,6 +44,7 @@
 #include "xinput.h"
 #include "kvm_timing.h"
 #include "usb_budget.h"
+#include "usb_net.h"
 
 static const char *TAG = "usb_hid";
 
@@ -107,6 +108,11 @@ enum {
 #endif
 #define STR_CDC 8   /* the serial port's interface name in s_string_descriptor */
 #define STR_AUDIO 9 /* the speaker's; its sound goes to kvm_audio (usb_source.c) */
+#define STR_NET 10  /* the USB network's interface name */
+#define STR_MAC 11  /* the target's end of the USB network (usb_net.c) */
+#if CONFIG_KVM_ENABLE_USB_NET && !CFG_TUD_NCM
+#error "CONFIG_KVM_ENABLE_USB_NET needs CONFIG_TINYUSB_NET_MODE_NCM"
+#endif
 
 /* Espressif's VID with the product IDs esp_tinyusb would compute (bit 0 = CDC):
  * the plain device keeps the ID it always had, the one with a serial port gets
@@ -117,6 +123,8 @@ enum {
 /* The speaker changes the device as much as the serial port does, so it adds
  * its own bit: a target that cached the plain layout never mixes them up. */
 #define KVM_USB_PID_AUDIO_BIT 0x0020
+/* So does the network interface. */
+#define KVM_USB_PID_NET_BIT 0x0040
 
 /** Report IDs on the ITF_POINTER interface. Other interfaces use none. */
 enum {
@@ -249,7 +257,8 @@ typedef struct __attribute__((packed)) {
 /* Order matters: the string index each interface names below is this array's
  * subscript. 0 is the language ID, 1..3 are the device strings, 4+ name the
  * interfaces (keyboard 4, pointer 5, relative mouse 6, virtual media 7, serial
- * port 8, speaker 9). The gamepad's interface has no name - nor does the real pad's. Not
+ * port 8, speaker 9, USB network 10), and 11 is the network's MAC address on
+ * the target's side, which usb_hid_init fills in. The gamepad's interface has no name - nor does the real pad's. Not
  * const: the gamepad modes swap in the pad's own names. */
 static const char *s_string_descriptor[] = {
     (char[]){0x09, 0x04},
@@ -262,14 +271,16 @@ static const char *s_string_descriptor[] = {
     "Virtual Media",
     "ESP-KVM Serial Console",
     "ESP-KVM Speaker",
+    "ESP-KVM Network",
+    "",
 };
 /* esp_tinyusb refuses a table longer than its own array. */
-_Static_assert(sizeof(s_string_descriptor) / sizeof(s_string_descriptor[0]) <= 10,
+_Static_assert(sizeof(s_string_descriptor) / sizeof(s_string_descriptor[0]) <= 12,
                "raise USB_STRING_DESCRIPTOR_ARRAY_SIZE in esp_tinyusb");
 
 /* The device itself when no gamepad stands in for it. bDeviceClass is patched
- * to "see the IADs" when the serial port or the speaker is on: Windows needs
- * that to bind a CDC or audio function inside a composite device. */
+ * to "see the IADs" when the serial port, the speaker or the USB network is on:
+ * Windows needs that to bind a CDC or audio function inside a composite device. */
 static tusb_desc_device_t s_kvm_device_desc = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -357,9 +368,15 @@ static const tusb_desc_device_t k_pad_device_desc = {
  * The two speeds differ only in the MSC bulk endpoint size (512 high speed, 64
  * full speed), so each optional block that has one is kept in both flavours.
  */
+#if CFG_TUD_NCM
+#define USB_NET_DESC_LEN TUD_CDC_NCM_DESC_LEN
+#else
+#define USB_NET_DESC_LEN 0
+#endif
 #define CFG_DESC_MAX                                                                               \
     (TUD_CONFIG_DESC_LEN + NUM_HID_ITF * TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN +              \
-     XINPUT_IFACE_DESC_LEN + TUD_MSC_DESC_LEN + TUD_CDC_DESC_LEN + USB_AUDIO_DESC_LEN + 64)
+     XINPUT_IFACE_DESC_LEN + TUD_MSC_DESC_LEN + TUD_CDC_DESC_LEN + USB_AUDIO_DESC_LEN +            \
+     USB_NET_DESC_LEN + 64)
 /* The 64 at the end is screen sharing's interface (23 bytes) and slack. */
 
 /* A placeholder header: wTotalLength and bNumInterfaces are patched in once the
@@ -500,6 +517,23 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
         _Static_assert(sizeof(audio) == USB_AUDIO_DESC_LEN, "speaker descriptor length");
         memcpy(buf + n, audio, sizeof(audio));
         n += sizeof(audio);
+        ep_out++;
+        ifaces += 2;
+    }
+#endif
+#if CFG_TUD_NCM
+    if (fns & KVM_USB_FN_BIT(KVM_USB_FN_NET)) {
+        /* The notification endpoint polls every 2 ms (16 microframes, 2^(8-1)
+         * at high speed): it only says "connected" and the link speed. */
+        const uint8_t net[] = {
+            TUD_CDC_NCM_DESCRIPTOR(ifaces, STR_NET, STR_MAC, ep_in, 16, ep_out, (uint8_t)(ep_in + 1),
+                                   bulk, CFG_TUD_NET_MTU, full_speed ? 2 : 5,
+                                   NCM_NETWORK_CAPS_ETH_FILTER | NCM_NETWORK_CAPS_NTB_INPUT_SIZE),
+        };
+        _Static_assert(sizeof(net) == TUD_CDC_NCM_DESC_LEN, "network descriptor length");
+        memcpy(buf + n, net, sizeof(net));
+        n += sizeof(net);
+        ep_in += 2;
         ep_out++;
         ifaces += 2;
     }
@@ -817,6 +851,8 @@ static void tinyusb_on_event(tinyusb_event_t *event, void *arg)
         ESP_LOGI(TAG, "target attached");
         break;
     case TINYUSB_EVENT_DETACHED:
+        usb_net_link(false);
+        usb_net_suspend(false); /* the next target starts awake */
         msc_forget_request();
         s_leds = 0;
         s_probe_n = 0; /* next host's enumeration starts a fresh trace */
@@ -831,6 +867,7 @@ static void tinyusb_on_event(tinyusb_event_t *event, void *arg)
      * write both down.
      */
     case TINYUSB_EVENT_SUSPENDED:
+        usb_net_suspend(true);
         if (!atomic_load(&s_replugging)) {
             ESP_LOGW(TAG, "host suspended the bus (remote wakeup %s)",
                      event->suspended.remote_wakeup ? "enabled" : "disabled");
@@ -839,6 +876,7 @@ static void tinyusb_on_event(tinyusb_event_t *event, void *arg)
 #endif
 #ifdef CONFIG_TINYUSB_RESUME_CALLBACK
     case TINYUSB_EVENT_RESUMED:
+        usb_net_suspend(false);
         ESP_LOGI(TAG, "host resumed the bus");
         break;
 #endif
@@ -2364,11 +2402,11 @@ esp_err_t usb_hid_init(void)
      * keyboard and mice always stay.
      */
     uint32_t dropped;
-    const uint32_t fns = kvm_usb_budget_trim(
+    uint32_t fns = kvm_usb_budget_trim(
         kvm_usb_fns_from_settings(kvm_setting_bool("usb_legacy"), (int)pad_setting,
                                   kvm_setting_bool("msc_enable"), serial_mode,
                                   CFG_TUD_AUDIO && kvm_setting_bool("aud_usb"),
-                                  USB_VIDEO_BUILT),
+                                  USB_VIDEO_BUILT, CFG_TUD_NCM && kvm_setting_bool("usb_net")),
         true, &dropped);
     s_fns_on = fns;
     s_fns_left_out = dropped;
@@ -2423,6 +2461,20 @@ esp_err_t usb_hid_init(void)
     /* The speaker: not on the old-BIOS keyboard or a pad alone, which must
      * look like the real thing. */
     const bool with_audio = fns & KVM_USB_FN_BIT(KVM_USB_FN_SPEAKER);
+    bool with_net = fns & KVM_USB_FN_BIT(KVM_USB_FN_NET);
+    if (with_net) {
+        const esp_err_t err = usb_net_init();
+        if (err == ESP_OK) {
+            s_string_descriptor[STR_MAC] = usb_net_host_mac();
+        } else {
+            /* Without the interface behind it the function would be a dead
+             * network card on the target. */
+            ESP_LOGE(TAG, "USB network left out: %s", esp_err_to_name(err));
+            fns &= ~KVM_USB_FN_BIT(KVM_USB_FN_NET);
+            s_fns_on = fns;
+            with_net = false;
+        }
+    }
 #if CONFIG_KVM_ENABLE_USB_VIDEO
     const bool with_video = fns & KVM_USB_FN_BIT(KVM_USB_FN_VIDEO);
     if (s_kbd_only || s_pad == PAD_ALONE) {
@@ -2446,21 +2498,22 @@ esp_err_t usb_hid_init(void)
         ESP_LOGI(TAG, "USB functions: %s gamepad only, full speed",
                  s_pad_kind == PAD_XINPUT ? "XInput" : s_pad_kind == PAD_XID ? "original Xbox" : "HORI");
     } else {
-        ESP_LOGI(TAG, "USB functions: HID%s%s%s%s",
+        ESP_LOGI(TAG, "USB functions: HID%s%s%s%s%s",
                  s_pad != PAD_ADDED ? "" : s_pad_kind == PAD_XINPUT ? " + XInput gamepad" : " + HORI gamepad",
                  with_msc ? " + mass storage" : "", with_cdc ? " + serial port" : "",
-                 with_audio ? " + speaker" : "");
+                 with_audio ? " + speaker" : "", with_net ? " + network" : "");
     }
 
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG(tinyusb_on_event);
     s_rhport = (uint8_t)tusb_cfg.port;
-    if (with_cdc || with_audio) {
-        /* Both come as an interface association. */
+    if (with_cdc || with_audio || with_net) {
+        /* All three come as an interface association. */
         s_kvm_device_desc.bDeviceClass = TUSB_CLASS_MISC;
         s_kvm_device_desc.bDeviceSubClass = MISC_SUBCLASS_COMMON;
         s_kvm_device_desc.bDeviceProtocol = MISC_PROTOCOL_IAD;
         s_kvm_device_desc.idProduct = (with_cdc ? KVM_USB_PID_CDC : KVM_USB_PID) |
-                                      (with_audio ? KVM_USB_PID_AUDIO_BIT : 0);
+                                      (with_audio ? KVM_USB_PID_AUDIO_BIT : 0) |
+                                      (with_net ? KVM_USB_PID_NET_BIT : 0);
     }
     if (s_usb_name == USB_NAME_CUSTOM) {
         /* The operator's own IDs, the same for every set of interfaces. */
@@ -2496,9 +2549,10 @@ esp_err_t usb_hid_init(void)
         s_string_descriptor[2] = "Controller";
         s_string_descriptor[3] = "0";
     }
-    if (s_pad == PAD_ADDED && (with_cdc || with_audio)) {
-        /* The pad's IDs, but the serial port and the speaker still come as an
-         * interface association, which the device class has to announce. */
+    if (s_pad == PAD_ADDED && (with_cdc || with_audio || with_net)) {
+        /* The pad's IDs, but the serial port, the speaker and the network
+         * still come as an interface association, which the device class has
+         * to announce. */
         tusb_desc_device_t *d = s_pad_kind == PAD_HORI ? &hori_dev : &xinput_dev;
         d->bDeviceClass = TUSB_CLASS_MISC;
         d->bDeviceSubClass = MISC_SUBCLASS_COMMON;
