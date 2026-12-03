@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "esp_app_desc.h"
@@ -29,12 +30,14 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "lwip/sockets.h"
 #include "microlink.h"
 
 #include "kvm_caps.h"
 #include "kvm_notify.h"
 #include "kvm_ipv6.h"
 #include "kvm_settings.h"
+#include "wifi.h"
 
 #define TAG "kvm_ts"
 
@@ -527,6 +530,71 @@ bool kvm_ts_peer(int index, kvm_ts_peer_t *out)
         xSemaphoreGive(s_mtx);
     }
     return ok;
+}
+
+/* The local end of socket @p fd as text, IPv4 also when it came in mapped into
+ * IPv6. False when the socket has none. */
+static bool fd_local_ip(int fd, char *out, size_t cap)
+{
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    if (fd < 0 || getsockname(fd, (struct sockaddr *)&ss, &len) != 0) {
+        return false;
+    }
+    if (ss.ss_family == AF_INET) {
+        return inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, out, cap) != NULL;
+    }
+    if (ss.ss_family == AF_INET6) {
+        const uint8_t *b = (const uint8_t *)&((struct sockaddr_in6 *)&ss)->sin6_addr;
+        static const uint8_t v4map[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        if (memcmp(b, v4map, sizeof(v4map)) == 0) {
+            snprintf(out, cap, "%u.%u.%u.%u", b[12], b[13], b[14], b[15]);
+            return true;
+        }
+        return inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ss)->sin6_addr, out, cap) != NULL;
+    }
+    return false;
+}
+
+bool kvm_ts_fd_on_tailnet(int fd)
+{
+    char me[48];
+    if (!fd_local_ip(fd, me, sizeof(me))) {
+        return false;
+    }
+    if (strncasecmp(me, "fd7a:115c:a1e0:", 15) == 0) {
+        return true; /* the device's address in the tailnet's IPv6 range */
+    }
+    kvm_ts_status_t st;
+    kvm_ts_status(&st);
+    return st.address[0] && strcmp(me, st.address) == 0;
+}
+
+bool kvm_ts_only_allows(int fd)
+{
+    if (!kvm_setting_bool("ts_only") || !kvm_setting_bool("ts_enable")) {
+        return true;
+    }
+    if (kvm_ts_fd_on_tailnet(fd)) {
+        return true;
+    }
+    char me[48];
+    if (fd_local_ip(fd, me, sizeof(me))) {
+        if (strncmp(me, "127.", 4) == 0 || strcmp(me, "::1") == 0) {
+            return true;
+        }
+        /* The hotspot is the way back in. Its address is the device's own
+         * 192.168.4.1, which no other link hands it: kvm_wifi_is_ap_address
+         * asks the softAP's interface. */
+        struct in_addr a;
+        if ((kvm_wifi_setup_ap_active() || kvm_setting_int("net_mode") == KVM_NET_WIFI_AP) &&
+            inet_pton(AF_INET, me, &a) == 1 && kvm_wifi_is_ap_address(a.s_addr)) {
+            return true;
+        }
+    }
+    kvm_ts_status_t st;
+    kvm_ts_status(&st);
+    return !st.up;
 }
 
 bool kvm_ts_peer_by_ip(const char *ip, kvm_ts_peer_t *out)

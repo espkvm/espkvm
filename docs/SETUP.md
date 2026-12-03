@@ -136,7 +136,7 @@ The same tab lists the other devices on the tailnet: whose they are, whether tra
 
 Two settings use what Tailscale knows about who is connecting:
 
-- **Console only over Tailscale**: while the device is on the tailnet, the console answers only to tailnet addresses. The setup hotspot still works, and when Tailscale is down the console answers on the LAN again, so a broken tailnet does not lock you out.
+- **Console only over Tailscale**: while the device is on the tailnet, the console and VNC answer only over it. The setup hotspot still works, and when Tailscale is down the console answers on the LAN again, so a broken tailnet does not lock you out.
 - **Sign in these tailnet users** and **Let these tailnet users watch**: Tailscale logins (`alice@example.com`), separated by commas. A browser on one of their devices is signed in as the owner, or as the viewer, with no password and no code. This works only after a password of your own is set.
 
 ## Changing the network of a device far away

@@ -519,32 +519,13 @@ static void peer_ip(int fd, char *out, size_t cap);
 
 static bool tailnet_gate_ok(int sockfd)
 {
-    if (!kvm_setting_bool("ts_only") || !kvm_setting_bool("ts_enable")) {
+    /* By the device's own address the connection came in on, not the peer's,
+     * which anyone on a LAN can pick (kvm_ts_only_allows). */
+    if (kvm_ts_only_allows(sockfd)) {
         return true;
     }
     char ip[48];
     peer_ip(sockfd, ip, sizeof(ip));
-    unsigned a = 0, b = 0;
-    if (sscanf(ip, "%u.%u.", &a, &b) == 2) {
-        if (a == 100 && b >= 64 && b <= 127) {
-            return true; /* 100.64.0.0/10, the tailnet */
-        }
-        if (a == 127) {
-            return true;
-        }
-        if (kvm_wifi_setup_ap_active() || kvm_setting_int("net_mode") == KVM_NET_WIFI_AP) {
-            if (strncmp(ip, "192.168.4.", 10) == 0) {
-                return true; /* the hotspot */
-            }
-        }
-    } else if (strncasecmp(ip, "fd7a:115c:a1e0:", 15) == 0) {
-        return true; /* the tailnet's IPv6 range */
-    }
-    kvm_ts_status_t st;
-    kvm_ts_status(&st);
-    if (!st.up) {
-        return true;
-    }
     ESP_LOGW(TAG, "refused %s: the console answers only over Tailscale", ip);
     return false;
 }
@@ -973,7 +954,9 @@ esp_err_t api_viewers_get(httpd_req_t *req)
         cJSON_AddBoolToObject(v, "control", fds[i] == holder);
         cJSON_AddBoolToObject(v, "viewOnly", known && kvm_auth_session_view_only(theirs));
         cJSON_AddBoolToObject(v, "you", know_mine && known && memcmp(mine, theirs, 32) == 0);
-        add_tailnet(v, ip);
+        if (kvm_ts_fd_on_tailnet(fds[i])) {
+            add_tailnet(v, ip); /* a 100.x address from a LAN names nobody */
+        }
         cJSON_AddItemToArray(list, v);
     }
     /* The others, a VNC client: kind, whether the link is encrypted, and for

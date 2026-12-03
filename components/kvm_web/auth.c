@@ -1588,8 +1588,15 @@ static bool tailnet_sign_in(httpd_req_t *req, bool *view_only)
     if ((!owners || !owners[0]) && (!viewers || !viewers[0])) {
         return false;
     }
+    /* Only over the tailnet itself: the peer's address alone proves nothing,
+     * as a host on a LAN can send from any 100.x address it likes. Over the
+     * tunnel, WireGuard ties that address to the peer's key. */
+    const int fd = httpd_req_to_sockfd(req);
+    if (!kvm_ts_fd_on_tailnet(fd)) {
+        return false;
+    }
     char ip[48];
-    kvm_web_peer_ip(httpd_req_to_sockfd(req), ip, sizeof(ip));
+    kvm_web_peer_ip(fd, ip, sizeof(ip));
     kvm_ts_peer_t peer;
     if (!kvm_ts_peer_by_ip(ip, &peer) || !peer.user[0]) {
         return false;

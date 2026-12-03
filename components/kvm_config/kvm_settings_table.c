@@ -1678,10 +1678,9 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "ts_only", .section = "vpn", .group = "Tailscale", .type = KVM_VT_BOOL,
         .title = "Console only over Tailscale",
-        .help = "While the device is on the tailnet, the console answers only to "
-                "tailnet addresses (100.64.0.0/10). The setup hotspot still works, and "
-                "while Tailscale is down the console answers everywhere again, so a "
-                "broken tailnet cannot lock you out.",
+        .help = "While the device is on the tailnet, the console and VNC answer only "
+                "over it. The setup hotspot still works, and while Tailscale is down "
+                "they answer everywhere again, so a broken tailnet cannot lock you out.",
         .def = 0, .requires_cap = KVM_CAP_TS,
     },
     {

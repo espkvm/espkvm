@@ -76,6 +76,21 @@ bool kvm_ts_peer(int index, kvm_ts_peer_t *out);
 bool kvm_ts_peer_by_ip(const char *ip, kvm_ts_peer_t *out);
 
 /**
+ * Whether the connection on socket @p fd came in over the tailnet: its local
+ * end is this device's tailnet address. Decided by the device's own address,
+ * never the peer's: on a LAN, or on the network over the target's USB cable
+ * where the target hands out the addresses, anyone can claim a 100.x source.
+ */
+bool kvm_ts_fd_on_tailnet(int fd);
+
+/**
+ * ts_only: whether the connection on @p fd may be answered. Yes over the
+ * tailnet, from the device itself, over the hotspot while it is the way in,
+ * and on every link while Tailscale is down.
+ */
+bool kvm_ts_only_allows(int fd);
+
+/**
  * Leave the tailnet: forget this device's keys and its auth key, so the next
  * start registers as a new device (and with no key, asks for a login).
  */

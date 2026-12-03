@@ -41,6 +41,7 @@
 #include "vencrypt_protocol.h"
 #include "usb_hid.h"
 #include "video_frame.h"
+#include "kvm_ts.h"
 #include "wifi.h"
 
 static const char *TAG = "vnc";
@@ -1066,6 +1067,12 @@ static int accept_client(int listener, char *ip, size_t ip_cap)
         getsockname(client, (struct sockaddr *)&local, &local_len) == 0 &&
         kvm_wifi_is_ap_address(local.sin_addr.s_addr)) {
         ESP_LOGI(TAG, "rejected client from hotspot (enable vnc_hotspot to allow it)");
+        close(client);
+        return -1;
+    }
+    /* ts_only covers VNC as it does the console. */
+    if (!kvm_ts_only_allows(client)) {
+        ESP_LOGW(TAG, "rejected client: the device answers only over Tailscale");
         close(client);
         return -1;
     }

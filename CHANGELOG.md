@@ -4,6 +4,15 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Console only over Tailscale covers VNC too.
+- Esc goes to the target: a tap is sent as Esc, and holding it for a moment gives control back. Before, a single Esc gave control back, which got in the way in vim, a shell or a BIOS. In relative mouse mode without the keyboard lock a tap still gives control back, because the browser ends its mouse capture on Esc. A note at the bottom of the picture says so on every press, with a bar that fills while Esc is held.
+
+### Fixed
+
+- Console only over Tailscale, and signing in tailnet users without a password, went by the address a connection came from, not by the link it came in on. Both now check that the connection came in over the tailnet itself.
+
 ## [0.95.1] - 2026-12-02
 
 ### Added
