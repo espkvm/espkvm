@@ -23,6 +23,7 @@
 #include "http_recv.h"
 #include "kvm_auth.h"
 #include "kvm_profiles.h"
+#include "kvm_settings.h"
 #include "web_priv.h"
 
 #define BODY_MAX 2048
@@ -120,7 +121,7 @@ static esp_err_t profiles_create(httpd_req_t *req)
     if (!body) {
         return sent;
     }
-    char err[96] = "";
+    char err[KVM_SETTINGS_ERR_LEN] = "";
     uint8_t id = 0;
     bool reboot = false;
     esp_err_t res = kvm_profiles_create(body, &id, &reboot, err, sizeof(err));
@@ -138,7 +139,7 @@ static esp_err_t profiles_update(httpd_req_t *req)
     if (!body) {
         return sent;
     }
-    char err[96] = "";
+    char err[KVM_SETTINGS_ERR_LEN] = "";
     bool reboot = false;
     esp_err_t res = kvm_profiles_update(body, &reboot, err, sizeof(err));
     free(body);
@@ -189,7 +190,7 @@ static esp_err_t profiles_dismiss(httpd_req_t *req)
     if (!body) {
         return sent;
     }
-    char err[96] = "";
+    char err[KVM_SETTINGS_ERR_LEN] = "";
     esp_err_t res = kvm_profiles_dismiss(body, err, sizeof(err));
     free(body);
     return answer(req, res, err, false);

@@ -38,11 +38,9 @@ endif() # CONFIG_TINYUSB_CDC_ENABLED
 # CONFIG_TINYUSB_MSC_ENABLED stays off so none of this component's storage code does.
 
 
-if(CONFIG_TINYUSB_NET_MODE_NCM)
-    list(APPEND srcs
-         "tinyusb_net.c"
-         )
-endif() # CONFIG_TINYUSB_NET_MODE_NCM
+# ESP-KVM fork: tinyusb_net.c is removed. It owns tud_network_*_cb and puts the
+# MAC address string at a fixed string index that ESP-KVM gives another
+# interface; ESP-KVM's own glue (components/kvm_hid/usb_net.c) takes its place.
 
 # Software VBUS monitoring is available only on esp32p4
 if(${target} STREQUAL "esp32p4")

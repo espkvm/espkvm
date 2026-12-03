@@ -3,6 +3,7 @@ idf_component_register(
         "xinput.c"
         "mmc.c"
         "jiggler.c"
+        "usb_net.c"
     INCLUDE_DIRS "include"
     PRIV_REQUIRES
         kvm_board
@@ -13,4 +14,8 @@ idf_component_register(
         esp_timer
         kvm_timing
         kvm_usb_video
+        kvm_net
+        esp_netif
+        esp_event
+        espressif__mdns
 )

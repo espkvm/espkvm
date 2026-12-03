@@ -4,14 +4,20 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Network over the target's USB cable, for a device with no network cable of its own. Settings > Network > USB network, off by default. The target gets a USB network card, shares its connection on it (macOS Internet Sharing, a NetworkManager "shared" connection, Windows Internet Connection Sharing), and the device takes an address from it. The console, mDNS and Tailscale work over it, Ethernet and Wi-Fi win while they are up, and the network status shows the link with its address. It is there only while the target's system runs, and it puts the target on a network with the console, so it is for working without a LAN cable, not instead of one. It takes the same USB endpoints as the serial port, and it does not fit with the old BIOS keyboard or a pad-only gamepad. Thanks [@rvben](https://github.com/rvben) ([#111](https://github.com/espkvm/espkvm/pull/111)).
+
 ### Changed
 
-- Console only over Tailscale covers VNC too.
 - Esc goes to the target: a tap is sent as Esc, and holding it for a moment gives control back. Before, a single Esc gave control back, which got in the way in vim, a shell or a BIOS. In relative mouse mode without the keyboard lock a tap still gives control back, because the browser ends its mouse capture on Esc. A note at the bottom of the picture says so on every press, with a bar that fills while Esc is held.
+- Console only over Tailscale covers VNC too.
 
 ### Fixed
 
 - Console only over Tailscale, and signing in tailnet users without a password, went by the address a connection came from, not by the link it came in on. Both now check that the connection came in over the tailnet itself.
+- A network change on trial was kept before the restart that applies part of it, when one save held both kinds (a new address with Tailscale turned on, say). Now it is kept only once the device is back on the network after that restart.
+- Some refusals of a settings or profile change came back cut short.
 
 ## [0.95.1] - 2026-12-02
 

@@ -1406,6 +1406,24 @@ static const kvm_setting_t s_settings[] = {
                 "off to keep the device off IPv6 entirely.",
         .def = 1, .requires_cap = -1, .flags = KVM_SF_REBOOT,
     },
+#if CONFIG_KVM_ENABLE_USB_NET
+    {
+        .key = "usb_net", .section = "network", .group = "USB network", .type = KVM_VT_BOOL,
+        .title = "Network over the target's USB cable",
+        .help = "For a device with no network cable of its own. The target gets a USB "
+                "network card, \"ESP-KVM Network\"; share the target's connection on it "
+                "(macOS: Internet Sharing; Linux: a \"Shared to other computers\" "
+                "connection; Windows: Internet Connection Sharing) and this device takes "
+                "an address from it. Ethernet and WiFi stay first while they are up. "
+                "The link is there only while the target's system is running and "
+                "sharing: not in its BIOS, while it restarts or after it crashes, so "
+                "keep another way in for those. Uses the endpoints of the serial "
+                "port over USB or the gamepad, so it may not fit with all of them, and not "
+                "with the old BIOS keyboard or a pad-only gamepad. Takes effect after a "
+                "restart.",
+        .def = 0, .requires_cap = KVM_CAP_HID, .flags = KVM_SF_REBOOT,
+    },
+#endif
 
     /* ---- wifi (boards with an ESP32-C6 co-processor only) ---------------- */
     {

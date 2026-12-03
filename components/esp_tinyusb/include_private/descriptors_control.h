@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define USB_STRING_DESCRIPTOR_ARRAY_SIZE            10 // ESP-KVM fork: 10, not 8 - LANGID, Manufacturer, Product, Serial number + 6 interface names
+#define USB_STRING_DESCRIPTOR_ARRAY_SIZE            12 // ESP-KVM fork: 12, not 8 - LANGID, Manufacturer, Product, Serial number, 7 interface names and the USB network's MAC address
 
 /**
  * @brief Check the TinyUSB configuration

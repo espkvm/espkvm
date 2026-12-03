@@ -16,6 +16,7 @@ cat > "$out/tusb_config.h" <<'EOF'
 #define TUP_DCD_ENDPOINT_MAX 8
 #define CFG_TUD_HID 4
 #define CFG_TUD_AUDIO 1
+#define CFG_TUD_NCM 1
 EOF
 cc -std=c11 -Wall -Wextra -Werror -I "$out" -I "$tinyusb" -I "$here/.." -I "$here/../include" \
     "$here/test_usb_video_transport.c" "$here/../usb_video_transport.c" \

@@ -60,6 +60,21 @@ CONFIG_TINYUSB_CDC_COUNT=1
 CONFIG_TINYUSB_CDC_EP_BUFSIZE=512
 CONFIG_TINYUSB_CDC_RX_BUFSIZE=1024
 CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
+# The network over the target's cable (usb_net, CONFIG_KVM_ENABLE_USB_NET).
+# Compiled in always, in the descriptor only when the setting is on.
+CONFIG_TINYUSB_NET_MODE_NCM=y
+# Its transfer buffers are static internal RAM, paid on every board whether
+# the setting is on or not: two of 2048 bytes each way (8 KB) instead of
+# TinyUSB's three of 3200 (19.2 KB). 2048 is the smallest transfer Linux's NCM
+# driver uses, and one frame fits each; on a JetKVM Mini two of 1600 carried
+# the console at the same rate as three of 3200, about 1.5-2 MB/s, which TLS
+# limits before the buffers do.
+CONFIG_TINYUSB_NCM_OUT_NTB_BUFFS_COUNT=2
+CONFIG_TINYUSB_NCM_IN_NTB_BUFFS_COUNT=2
+CONFIG_TINYUSB_NCM_OUT_NTB_BUFF_MAX_SIZE=2048
+CONFIG_TINYUSB_NCM_IN_NTB_BUFF_MAX_SIZE=2048
+# mDNS answers on the USB link as well as the predefined STA, AP and Ethernet.
+CONFIG_MDNS_MAX_INTERFACES=4
 
 # ESP32-P4 AP-HEX PSRAM size (e.g. 32 MB) is detected at boot - no separate "32MB" Kconfig.
 CONFIG_SPIRAM=y

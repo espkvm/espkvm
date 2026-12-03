@@ -13,6 +13,24 @@ menu "ESP-KVM"
                 starts off after boot and can be enabled in Video settings.
                 Screen sharing can run alongside ESP-KVM Tools over USB serial.
 
+        config KVM_ENABLE_USB_NET
+            bool "Network over the target's USB cable (CDC NCM)"
+            default y
+            depends on TINYUSB_NET_MODE_NCM
+            # The link goes down while the target sleeps; these events say so.
+            select TINYUSB_SUSPEND_CALLBACK
+            select TINYUSB_RESUME_CALLBACK
+            help
+                Offer a USB network interface to the target, for a device with
+                no network cable of its own. The target shares its connection on
+                it (macOS Internet Sharing, NetworkManager "shared", Windows
+                Internet Connection Sharing) and this side takes an address by
+                DHCP. Off until "USB network" is turned on in the settings; it
+                takes the same two endpoints as the serial port. Needs TinyUSB's
+                NCM network mode, which sdkconfig.defaults sets. To leave it out,
+                set TinyUSB's network mode to None as well, or the build stops:
+                that also frees the class's 8 KB of internal RAM.
+
         config KVM_ENABLE_H264
             bool "H.264 video encoding (hardware)"
             default y

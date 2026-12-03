@@ -49,6 +49,13 @@ bool kvm_net_guard_via_tailscale(httpd_req_t *req);
 /** Seconds left on a running trial, 0 when none. */
 uint32_t kvm_net_guard_trial_left(void);
 
+/**
+ * Undoing the network change on trial would turn the USB network back on. Until
+ * it is kept, the old BIOS keyboard and a pad-only gamepad stay refused
+ * (kvm_settings_usb_net_trial()).
+ */
+bool kvm_net_guard_restores_usb_net(void);
+
 /** What the last revert put back and why, "" when nothing was reverted. */
 const char *kvm_net_guard_last_revert(void);
 
