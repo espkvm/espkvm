@@ -2401,6 +2401,11 @@ void kvm_auth_check_reset_button(kvm_auth_reset_ui_cb_t ui)
                 }
                 /* A network change on trial would put back what this just undid. */
                 kvm_net_guard_forget();
+                /* The default password works again, and the target on the
+                 * USB network could sign in with it before the operator. */
+                if (kvm_setting_bool("usb_net") && kvm_setting_set_int("usb_net", 0) == ESP_OK) {
+                    ESP_LOGW(TAG, "USB network turned off");
+                }
                 /*
                  * And back onto the wired link. A WiFi network that moved,
                  * changed its passphrase or simply is not there any more locks

@@ -595,6 +595,16 @@ static void maybe_start_setup_ap(int32_t net_mode)
 }
 #endif
 
+/* The target's screen, for the one USB mouse to turn the other kind of motion
+ * into its own (usb_hid_set_screen_fn). */
+static void hid_screen_size(uint16_t *w, uint16_t *h)
+{
+    kvm_video_status_t st;
+    capture_status_get(&st);
+    *w = st.signal ? (uint16_t)st.hres : 0;
+    *h = st.signal ? (uint16_t)st.vres : 0;
+}
+
 void app_main(void)
 {
     /* First, so everything below is captured. What the bootloader and the ROM
@@ -807,6 +817,7 @@ void app_main(void)
      * rollback of an image that is otherwise fine.
      */
     ESP_LOGI(TAG, "boot: usb");
+    usb_hid_set_screen_fn(hid_screen_size);
     esp_err_t hid_err = usb_hid_init();
     if (hid_err != ESP_OK) {
         ESP_LOGE(TAG, "usb_hid_init: %s (continuing without HID)", esp_err_to_name(hid_err));

@@ -171,7 +171,7 @@ static void check(bool fs, bool keyboard, pad_mode_t pad, bool media, bool tools
     /* usb_pad: 1 = HORI pad next to the keyboard, 2 = alone */
     const int pad_setting = pad == PAD_ADDED ? 1 : pad == PAD_ALONE ? 2 : 0;
     const uint32_t fns = kvm_usb_budget_trim(
-        kvm_usb_fns_from_settings(keyboard, pad_setting, media, tools, audio, true, net), true, NULL);
+        kvm_usb_fns_from_settings(keyboard, pad_setting, media, tools, audio, true, net, 0), true, NULL);
     const bool video = !keyboard && pad != PAD_ALONE && (fns & KVM_USB_FN_BIT(KVM_USB_FN_VIDEO));
     const size_t len = build_config_descriptor(desc, fs, keyboard, pad, fns, true);
     const size_t without_len = build_config_descriptor(without, fs, keyboard, pad, fns, false);

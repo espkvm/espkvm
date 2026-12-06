@@ -53,25 +53,24 @@ static const char *TAG = "usb_hid";
 enum {
     ITF_KEYBOARD = 0,
     /*
-     * Absolute mouse and consumer control share one interface; the relative
-     * mouse gets its own. macOS binds a mouse's buttons per interface, and two
-     * pointer collections in a single interface left it unable to tell which
-     * one a click belonged to - the cursor moved and scrolled but never
-     * clicked. One pointer per interface and it behaves.
+     * One pointer, absolute or relative by the pointer mode, with the media
+     * keys beside it. One mouse frees an IN endpoint for the rest (usb_budget.h).
+     * Never both in one interface: macOS binds a mouse's buttons per interface,
+     * and two pointer collections in one left it unable to tell which one a
+     * click belonged to - the cursor moved and scrolled but never clicked.
      */
     ITF_POINTER = 1,
-    ITF_REL_MOUSE = 2,
     /* Virtual media. Always present in the descriptor so the target need not
      * re-enumerate when an image is inserted; the drive simply reports no
      * medium until one is selected. */
-    ITF_MSC = 3,
+    ITF_MSC = 2,
     ITF_COUNT,
 };
 
-#define NUM_HID_ITF 3 /* keyboard, pointer, relative mouse */
+#define NUM_HID_ITF 2 /* keyboard, pointer */
 
-/* The gamepad, when on: after the three above (MSC then moves to 4), or alone. */
-#define ITF_PAD_ADDED 3
+/* The gamepad, when on: after the two above (MSC then moves to 3), or alone. */
+#define ITF_PAD_ADDED 2
 
 #define HID_KBD_KEYS 6            /* boot-protocol keyboard: 6-key rollover */
 #define HID_QUEUE_DEPTH 192       /* HID reports that can queue to the worker */
@@ -129,11 +128,12 @@ enum {
 /** Report IDs on the ITF_POINTER interface. Other interfaces use none. */
 enum {
     RID_ABS_MOUSE = 1,
+    RID_REL_MOUSE = 2,
     RID_CONSUMER = 3,
 };
 
-#if CFG_TUD_HID < 4
-#error "Set CONFIG_TINYUSB_HID_COUNT to 4: keyboard, pointer, relative mouse and gamepad."
+#if CFG_TUD_HID < 3
+#error "Set CONFIG_TINYUSB_HID_COUNT to at least 3: keyboard, pointer and gamepad."
 #endif
 
 /*
@@ -200,9 +200,11 @@ static const uint8_t s_pointer_report_desc[] = {
     TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(RID_CONSUMER)),
 };
 
-/* The relative mouse, alone on its own interface and so needing no report ID. */
-static const uint8_t s_rel_report_desc[] = {
-    REPORT_DESC_REL_MOUSE(),
+/* The pointer in relative mode: the same interface, a relative mouse in place
+ * of the absolute one. */
+static const uint8_t s_pointer_rel_report_desc[] = {
+    REPORT_DESC_REL_MOUSE(HID_REPORT_ID(RID_REL_MOUSE)),
+    TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(RID_CONSUMER)),
 };
 
 /*
@@ -256,7 +258,7 @@ typedef struct __attribute__((packed)) {
 
 /* Order matters: the string index each interface names below is this array's
  * subscript. 0 is the language ID, 1..3 are the device strings, 4+ name the
- * interfaces (keyboard 4, pointer 5, relative mouse 6, virtual media 7, serial
+ * interfaces (keyboard 4, pointer 5, the pointer in relative mode 6, virtual media 7, serial
  * port 8, speaker 9, USB network 10), and 11 is the network's MAC address on
  * the target's side, which usb_hid_init fills in. The gamepad's interface has no name - nor does the real pad's. Not
  * const: the gamepad modes swap in the pad's own names. */
@@ -398,10 +400,18 @@ static const uint8_t k_hid_ifaces[] = {
                        CFG_TUD_HID_EP_BUFSIZE, 4),
     TUD_HID_DESCRIPTOR(ITF_POINTER, 5, HID_ITF_PROTOCOL_NONE, sizeof(s_pointer_report_desc), 0x82,
                        CFG_TUD_HID_EP_BUFSIZE, 4),
-    TUD_HID_DESCRIPTOR(ITF_REL_MOUSE, 6, HID_ITF_PROTOCOL_NONE, sizeof(s_rel_report_desc), 0x83,
-                       CFG_TUD_HID_EP_BUFSIZE, 4),
 };
 _Static_assert(sizeof(k_hid_ifaces) == NUM_HID_ITF * TUD_HID_DESC_LEN, "one HID block per interface");
+/* The same in relative mode: only the pointer's report descriptor and name differ. */
+static const uint8_t k_hid_ifaces_rel[] = {
+    TUD_HID_DESCRIPTOR(ITF_KEYBOARD, 4, HID_ITF_PROTOCOL_KEYBOARD, sizeof(s_kbd_report_desc), 0x81,
+                       CFG_TUD_HID_EP_BUFSIZE, 4),
+    TUD_HID_DESCRIPTOR(ITF_POINTER, 6, HID_ITF_PROTOCOL_NONE, sizeof(s_pointer_rel_report_desc),
+                       0x82, CFG_TUD_HID_EP_BUFSIZE, 4),
+};
+_Static_assert(sizeof(k_hid_ifaces_rel) == sizeof(k_hid_ifaces), "same layout in both modes");
+/* The pointer mode (mouse_mode), read at start and on each change. */
+static atomic_bool s_rel_mode;
 /*
  * Old BIOS mode: the keyboard alone, with the 8-byte endpoint a boot keyboard
  * has. Some pre-UEFI BIOSes only drive a keyboard that is the whole device, and
@@ -443,7 +453,7 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
 {
     size_t n = 0;
     uint8_t ifaces = 0;
-    uint8_t ep_in = 0x80 | (NUM_HID_ITF + 1); /* after 0x81-0x83 */
+    uint8_t ep_in = 0x80 | (NUM_HID_ITF + 1); /* after 0x81-0x82 */
     uint8_t ep_out = 0x01;
     const uint16_t bulk = full_speed ? 64 : 512;
     memcpy(buf + n, k_cfg_header, sizeof(k_cfg_header));
@@ -467,7 +477,8 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
         fns = 0;
         with_video = false;
     } else {
-        memcpy(buf + n, k_hid_ifaces, sizeof(k_hid_ifaces));
+        memcpy(buf + n, atomic_load(&s_rel_mode) ? k_hid_ifaces_rel : k_hid_ifaces,
+               sizeof(k_hid_ifaces));
         if (full_speed) {
             /* bInterval is the last byte of each block's endpoint descriptor. */
             for (size_t i = 0; i < NUM_HID_ITF; i++) {
@@ -523,7 +534,7 @@ static size_t build_config_descriptor(uint8_t *buf, bool full_speed, bool kbd_on
 #endif
 #if CFG_TUD_NCM
     if (fns & KVM_USB_FN_BIT(KVM_USB_FN_NET)) {
-        /* The notification endpoint polls every 2 ms (16 microframes, 2^(8-1)
+        /* The notification endpoint polls every 2 ms (16 microframes, 2^(5-1)
          * at high speed): it only says "connected" and the link speed. */
         const uint8_t net[] = {
             TUD_CDC_NCM_DESCRIPTOR(ifaces, STR_NET, STR_MAC, ep_in, 16, ep_out, (uint8_t)(ep_in + 1),
@@ -604,9 +615,10 @@ typedef struct {
 static QueueHandle_t s_hid_q;
 static TaskHandle_t s_hid_task;
 /* Last absolute position sent, so buttons can be released without moving the
- * target's cursor somewhere it never was. */
-static uint16_t s_last_abs_x;
-static uint16_t s_last_abs_y;
+ * target's cursor somewhere it never was. It starts in the middle: the first
+ * trackpad move in absolute mode goes from here (send_rel). */
+static uint16_t s_last_abs_x = (USB_HID_ABS_MAX + 1) / 2;
+static uint16_t s_last_abs_y = (USB_HID_ABS_MAX + 1) / 2;
 /* Owned by the HID worker; source reports are folded there in queue order. */
 static uint8_t s_console_buttons, s_vnc_buttons;
 static struct {
@@ -622,8 +634,10 @@ static pad_mode_t s_pad;
  * TinyUSB numbers HID instances in descriptor order, which depends on the mode.
  * Each function's instance, or -1 when the mode leaves it out.
  */
+/* FN_REL has no interface of its own any more; the number stays, as the
+ * timing log (kvm_timing) records these. */
 enum { FN_KBD, FN_PTR, FN_REL, FN_PAD, FN_COUNT };
-static int8_t s_inst[FN_COUNT] = {0, 1, 2, -1};
+static int8_t s_inst[FN_COUNT] = {0, 1, -1, -1};
 static usb_hid_led_cb_t s_led_cb;
 static void *s_led_cb_user;
 
@@ -637,10 +651,7 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
     if (instance == s_inst[FN_KBD]) {
         return s_kbd_report_desc;
     }
-    if (instance == s_inst[FN_REL]) {
-        return s_rel_report_desc;
-    }
-    return s_pointer_report_desc;
+    return atomic_load(&s_rel_mode) ? s_pointer_rel_report_desc : s_pointer_report_desc;
 }
 
 static pad_report_t s_pad_last = {
@@ -1562,8 +1573,64 @@ static void hid_emit(int fn, uint8_t id, const void *data, uint16_t len)
     }
 }
 
+/*
+ * The port has one pointer, absolute or relative by the pointer mode, but
+ * both kinds of motion arrive: the touch trackpad and the jiggler move by
+ * deltas in absolute mode, VNC and direct touch by position in relative mode.
+ * The other kind is turned into this one with the target's screen size in
+ * pixels. In absolute mode that is exact. In relative mode the target's own
+ * pointer acceleration bends it, so a position lands near, not on, its spot.
+ */
+static usb_hid_screen_fn_t s_screen_fn;
+/* What a conversion left below one unit, carried to the next one. */
+static int32_t s_carry_x, s_carry_y;
+
+void usb_hid_set_screen_fn(usb_hid_screen_fn_t fn)
+{
+    s_screen_fn = fn;
+}
+
+static void screen_size(int32_t *w, int32_t *h)
+{
+    uint16_t sw = 0, sh = 0;
+    if (s_screen_fn) {
+        s_screen_fn(&sw, &sh);
+    }
+    *w = sw ? sw : 1920; /* no picture yet: the common size */
+    *h = sh ? sh : 1080;
+}
+
+/* @p delta in one unit, scaled by @p num / @p den, the remainder kept in @p carry. */
+static int32_t scale_carry(int32_t delta, int32_t num, int32_t den, int32_t *carry)
+{
+    const int32_t v = delta * num + *carry;
+    const int32_t out = v / den;
+    *carry = v - out * den;
+    return out;
+}
+
+static int32_t clamp_abs(int32_t v)
+{
+    return v < 0 ? 0 : v > USB_HID_ABS_MAX ? USB_HID_ABS_MAX : v;
+}
+
 static void send_abs(const abs_mouse_report_t *r)
 {
+    if (atomic_load(&s_rel_mode)) {
+        int32_t w, h;
+        screen_size(&w, &h);
+        const rel_mouse_report_t rel = {
+            .buttons = r->buttons,
+            .dx = (int16_t)scale_carry((int32_t)r->x - s_last_abs_x, w, USB_HID_ABS_MAX + 1, &s_carry_x),
+            .dy = (int16_t)scale_carry((int32_t)r->y - s_last_abs_y, h, USB_HID_ABS_MAX + 1, &s_carry_y),
+            .wheel = r->wheel,
+            .pan = r->pan,
+        };
+        s_last_abs_x = r->x;
+        s_last_abs_y = r->y;
+        hid_emit(FN_PTR, RID_REL_MOUSE, &rel, sizeof(rel));
+        return;
+    }
     s_last_abs_x = r->x;
     s_last_abs_y = r->y;
     hid_emit(FN_PTR, RID_ABS_MOUSE, r, sizeof(*r));
@@ -1581,6 +1648,21 @@ static void send_rel(uint8_t buttons, int32_t dx, int32_t dy, int8_t wheel, int8
     } else if (dy < INT16_MIN) {
         dy = INT16_MIN;
     }
+    if (!atomic_load(&s_rel_mode)) {
+        int32_t w, h;
+        screen_size(&w, &h);
+        const abs_mouse_report_t abs = {
+            .buttons = buttons,
+            .x = (uint16_t)clamp_abs(s_last_abs_x +
+                                     scale_carry(dx, USB_HID_ABS_MAX + 1, w, &s_carry_x)),
+            .y = (uint16_t)clamp_abs(s_last_abs_y +
+                                     scale_carry(dy, USB_HID_ABS_MAX + 1, h, &s_carry_y)),
+            .wheel = wheel,
+            .pan = pan,
+        };
+        send_abs(&abs);
+        return;
+    }
     rel_mouse_report_t r = {
         .buttons = buttons,
         .dx = (int16_t)dx,
@@ -1588,7 +1670,7 @@ static void send_rel(uint8_t buttons, int32_t dx, int32_t dy, int8_t wheel, int8
         .wheel = wheel,
         .pan = pan,
     };
-    hid_emit(FN_REL, 0, &r, sizeof(r));
+    hid_emit(FN_PTR, RID_REL_MOUSE, &r, sizeof(r));
 }
 
 static void send_keyboard(uint8_t modifier, const uint8_t keycode[HID_KBD_KEYS])
@@ -2352,6 +2434,43 @@ static bool parse_usb_id(const char *s, uint16_t *out)
     return true;
 }
 
+/*
+ * The pointer mode changed: the port's one pointer turns into the other kind.
+ * That is a new descriptor, so the target sees the device unplugged for a
+ * moment and plugged back, as with USB screen sharing. The keyboard comes
+ * back with it.
+ */
+static void on_setting(const char *key, void *user)
+{
+    (void)user;
+    if (!key || strcmp(key, "mouse_mode") != 0 || s_kbd_only || s_pad == PAD_ALONE) {
+        return;
+    }
+    const bool rel = kvm_setting_int("mouse_mode") == 1;
+    SemaphoreHandle_t mutex = atomic_load(&s_reconnect_mutex);
+    if (!mutex || atomic_load(&s_rel_mode) == rel) {
+        return;
+    }
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    if (s_usb_driver_installed && s_reconnect_timer) {
+        reattach_locked(USB_REATTACH_LONG_MS); /* off the bus before the descriptor changes */
+    }
+    atomic_store(&s_rel_mode, rel);
+    s_carry_x = s_carry_y = 0;
+    const uint32_t ptr = KVM_USB_FN_BIT(KVM_USB_FN_POINTER) | KVM_USB_FN_BIT(KVM_USB_FN_REL_MOUSE);
+    s_fns_on = (s_fns_on & ~ptr) |
+               KVM_USB_FN_BIT(rel ? KVM_USB_FN_REL_MOUSE : KVM_USB_FN_POINTER);
+    build_config_descriptor(s_fs_config_descriptor, true, s_kbd_only, s_pad, s_fns_on, true);
+    build_config_descriptor(s_hs_config_descriptor, false, s_kbd_only, s_pad, s_fns_on, true);
+#if CONFIG_KVM_ENABLE_USB_VIDEO
+    build_config_descriptor(s_fs_config_without_video, true, s_kbd_only, s_pad, s_fns_on, false);
+    build_config_descriptor(s_hs_config_without_video, false, s_kbd_only, s_pad, s_fns_on, false);
+#endif
+    xSemaphoreGive(mutex);
+    ESP_LOGI(TAG, "pointer mode now %s: re-attaching with the %s mouse", rel ? "relative" : "absolute",
+             rel ? "relative" : "absolute");
+}
+
 esp_err_t usb_hid_init(void)
 {
     if (s_hid_q) {
@@ -2380,10 +2499,10 @@ esp_err_t usb_hid_init(void)
         s_pad = PAD_OFF; /* an old BIOS gets the keyboard and nothing else */
     }
     if (s_pad == PAD_ALONE) {
-        s_inst[FN_KBD] = s_inst[FN_PTR] = s_inst[FN_REL] = -1;
+        s_inst[FN_KBD] = s_inst[FN_PTR] = -1;
         s_inst[FN_PAD] = 0;
     } else if (s_kbd_only) {
-        s_inst[FN_PTR] = s_inst[FN_REL] = s_inst[FN_PAD] = -1;
+        s_inst[FN_PTR] = s_inst[FN_PAD] = -1;
     } else if (s_pad == PAD_ADDED) {
         s_inst[FN_PAD] = ITF_PAD_ADDED;
     }
@@ -2392,6 +2511,7 @@ esp_err_t usb_hid_init(void)
         s_inst[FN_PAD] = -1;
     }
     xinput_enable(s_pad != PAD_OFF && s_pad_kind != PAD_HORI, s_pad_kind == PAD_XID);
+    atomic_store(&s_rel_mode, !s_kbd_only && s_pad != PAD_ALONE && kvm_setting_int("mouse_mode") == 1);
     xinput_set_done_cb(xinput_done);
     /* usb_serial: 0 off, 1 the serial console, 2 ESP-KVM Tools. */
     const int32_t serial_mode = kvm_setting_int("usb_serial");
@@ -2406,7 +2526,12 @@ esp_err_t usb_hid_init(void)
         kvm_usb_fns_from_settings(kvm_setting_bool("usb_legacy"), (int)pad_setting,
                                   kvm_setting_bool("msc_enable"), serial_mode,
                                   CFG_TUD_AUDIO && kvm_setting_bool("aud_usb"),
-                                  USB_VIDEO_BUILT, CFG_TUD_NCM && kvm_setting_bool("usb_net")),
+                                  USB_VIDEO_BUILT,
+                                  /* Never with the login off, however it was
+                                   * set: the target would get the console. */
+                                  CFG_TUD_NCM && kvm_setting_bool("usb_net") &&
+                                      kvm_setting_bool("sec_auth"),
+                                  atomic_load(&s_rel_mode)),
         true, &dropped);
     s_fns_on = fns;
     s_fns_left_out = dropped;
@@ -2617,6 +2742,7 @@ esp_err_t usb_hid_init(void)
     const esp_timer_create_args_t watch_args = {.callback = watchdog_cb, .name = "usb_watch"};
     (void)esp_timer_create(&watch_args, &s_watchdog_timer);
     xSemaphoreGive(reconnect_mutex);
+    (void)kvm_settings_subscribe(on_setting, NULL);
 #if CONFIG_KVM_ENABLE_USB_VIDEO
     if (!s_kbd_only && s_pad != PAD_ALONE && with_video) {
         if (s_reconnect_timer) {

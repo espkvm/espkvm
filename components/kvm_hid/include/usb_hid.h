@@ -259,6 +259,16 @@ void usb_hid_msc_set_type(bool cdrom);
  */
 void usb_hid_reattach(void);
 
+/** Fills in the target's screen size in pixels, 0 when there is no picture. */
+typedef void (*usb_hid_screen_fn_t)(uint16_t *w, uint16_t *h);
+
+/**
+ * Where the screen size comes from. The port has one pointer, absolute or
+ * relative by the pointer mode, and the other kind of motion is turned into it
+ * by this size; without it 1920x1080 is assumed.
+ */
+void usb_hid_set_screen_fn(usb_hid_screen_fn_t fn);
+
 /**
  * Before a deliberate restart: off the bus for a second, so the target sees the
  * device removed rather than gone while configured. Blocks for that second;

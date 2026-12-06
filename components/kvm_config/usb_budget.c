@@ -101,12 +101,12 @@ void kvm_usb_budget(uint32_t fns, bool high_speed, kvm_usb_budget_t *out)
 
 bool kvm_usb_net_fits(int legacy, int pad)
 {
-    return kvm_usb_fns_from_settings(legacy, pad, 0, 0, 0, false, 1) &
+    return kvm_usb_fns_from_settings(legacy, pad, 0, 0, 0, false, 1, 0) &
            KVM_USB_FN_BIT(KVM_USB_FN_NET);
 }
 
 uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int speaker,
-                                   bool video, int net)
+                                   bool video, int net, int rel)
 {
     const bool pad_alone = pad == 2 || pad == 4 || pad == 5;
     if (pad_alone) {
@@ -115,7 +115,8 @@ uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int
     if (legacy) {
         return KVM_USB_FN_BIT(KVM_USB_FN_KEYBOARD);
     }
-    uint32_t fns = KVM_USB_FNS_HID;
+    uint32_t fns = KVM_USB_FN_BIT(KVM_USB_FN_KEYBOARD) |
+                   KVM_USB_FN_BIT(rel ? KVM_USB_FN_REL_MOUSE : KVM_USB_FN_POINTER);
     if (pad == 1 || pad == 3) {
         fns |= KVM_USB_FN_BIT(KVM_USB_FN_PAD);
     }

@@ -561,7 +561,7 @@ static void usb_net_room(void)
     CHECK(kvm_settings_apply_json("{\"usb_pad\":4}", err, sizeof(err)) == ESP_OK);
     /* And the port it gives leaves the network out. */
     CHECK((kvm_usb_fns_from_settings(kvm_setting_int("usb_legacy"), kvm_setting_int("usb_pad"), 0, 0,
-                                     0, false, kvm_setting_int("usb_net")) &
+                                     0, false, kvm_setting_int("usb_net"), 0) &
            KVM_USB_FN_BIT(KVM_USB_FN_NET)) == 0);
     CHECK(kvm_profiles_select(KVM_PROFILE_DEFAULT, true, &reboot) == ESP_OK);
 }

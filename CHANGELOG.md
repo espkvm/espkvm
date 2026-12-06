@@ -4,6 +4,28 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.97.0] - 2026-12-07
+
+### Added
+
+- On a phone or tablet, a tap with three fingers is a middle click, as two fingers are a right click. The fingers of a quick tap no longer have to lift at the same moment.
+- Direct touch, a button on the touch remote: the finger is the pointer. A tap clicks where it lands, and a drag moves the pointer under the finger. A finger held still shows a loupe with a cross, and lifting it clicks at the cross.
+- Three fingers swiped up open the keyboard.
+- If the console shows no picture after a few seconds, it lists what it can check, with what to try next: the HDMI signal, HTTPS and H.264 support in the browser, and whether any frame came.
+
+### Changed
+
+- The target gets one USB mouse instead of two, of the kind the pointer mode picks, with the media keys. That frees a USB endpoint, so the USB network, the serial port and virtual media fit together. Changing the pointer mode unplugs the device from the target for a moment. Motion of the other kind is converted by the screen size. In relative mode VNC lands near its spot rather than on it, and Direct touch is hidden.
+
+### Fixed
+
+- USB network: once the device turned down an address from the target, the cable never got one again until a restart, even after a replug. It now asks again each time the link comes up.
+- USB network: the target's address is checked by its whole subnet. Only a subnet inside 10/8, 172.16/12 or 192.168/16 is taken, so a wide netmask can no longer pull traffic for other networks down the cable.
+- USB network: undoing a network change on trial could turn it back on with the console's login off. That is refused now, and the USB port leaves the network out whenever the login is off.
+- Holding the button at start-up to clear the password also turns the USB network off, so the target cannot sign in with the default password first.
+- "Console only over Tailscale" checks that the connection comes through the tunnel. A host on the LAN or the USB target could get past it by routing the device's Tailscale address to it. The hotspot way in gets the same check.
+- A lease on the USB network no longer makes Tailscale and WireGuard reconnect.
+
 ## [0.96.0] - 2026-12-03
 
 ### Added

@@ -601,7 +601,9 @@ Each of these cost real time. They are recorded so they are not rediscovered.
   per interface: absolute mouse (with the consumer control) on its own
   interface, relative mouse on another. Found by instrumenting the device to
   count button-down edges received - they arrived fine, so the host, not the
-  transport, was dropping them.
+  transport, was dropping them. Since 0.97.0 the port has one pointer
+  interface whose mouse is absolute or relative by the pointer mode, never both,
+  which keeps that rule and frees an IN endpoint.
 - **The HID report queue must never coalesce across a button change.** Motion
   reports are folded to the newest position, which is right; folding a
   button-down report together with the button-up that follows it, though,

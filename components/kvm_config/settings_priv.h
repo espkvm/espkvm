@@ -49,4 +49,3 @@ bool profiles_custom_active(void);
 esp_err_t profiles_store(const char *key, const cJSON *value);
 /** Forget every profile; Default becomes active. */
 void profiles_reset(void);
-

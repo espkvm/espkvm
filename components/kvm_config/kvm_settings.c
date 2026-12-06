@@ -980,9 +980,9 @@ static esp_err_t check_usb(const cJSON *root, char *err, size_t err_len)
     const uint32_t fns = kvm_usb_fns_from_settings(
         resulting_by_key(root, "usb_legacy"), resulting_by_key(root, "usb_pad"),
         resulting_by_key(root, "msc_enable"), resulting_by_key(root, "usb_serial"),
-        resulting_by_key(root, "aud_usb"), false, resulting_by_key(root, "usb_net"));
+        resulting_by_key(root, "aud_usb"), false, resulting_by_key(root, "usb_net"), 0);
     unlock();
-    kvm_usb_budget_t b;
+    kvm_usb_budget_t b; /* either mouse costs the same, so the pointer mode does not count */
     kvm_usb_budget(fns, true, &b);
     if (!b.fits) {
         char msg[KVM_SETTINGS_ERR_LEN];
@@ -1011,11 +1011,14 @@ static esp_err_t check_usb_net_auth(const cJSON *root, char *err, size_t err_len
     if (find_index("usb_net") < 0 || find_index("sec_auth") < 0) {
         return ESP_OK; /* a build without one of them */
     }
+    /* A network change on trial that would put the cable back on counts as
+     * on: the put-back writes the setting directly, past this check. */
+    const bool on_trial = settings_usb_net_on_trial();
     lock();
     const int32_t net = resulting_by_key(root, "usb_net");
     const int32_t auth = resulting_by_key(root, "sec_auth");
     unlock();
-    if (net && !auth) {
+    if ((net || on_trial) && !auth) {
         return refuse("The USB network needs the console's login on: without it the target would "
                       "reach the console with no password.",
                       err, err_len);

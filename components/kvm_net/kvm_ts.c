@@ -30,7 +30,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "lwip/netif.h"
 #include "lwip/sockets.h"
+#include "lwip/tcpip.h"
 #include "microlink.h"
 
 #include "kvm_caps.h"
@@ -110,7 +112,11 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)arg;
     (void)base;
     (void)id;
-    (void)data;
+    const ip_event_got_ip_t *e = data;
+    const char *key = e->esp_netif ? esp_netif_get_ifkey(e->esp_netif) : NULL;
+    if (key && strcmp(key, "USB_NCM") == 0) {
+        return; /* the target's lease (usb_net.c) is not a way out */
+    }
     s_net_up = true;
     /* Ethernet and Wi-Fi can take turns (net_mode "auto"), and a new lease can
      * change the address. The session's sockets and the endpoints the peers
@@ -556,18 +562,108 @@ static bool fd_local_ip(int fd, char *out, size_t cap)
     return false;
 }
 
+/* Both ends of socket @p fd as raw addresses, IPv4 also when it came in mapped
+ * into IPv6. False when the socket has none or they differ in family. */
+static bool fd_ends(int fd, ip_addr_t *local, ip_addr_t *peer)
+{
+    for (int i = 0; i < 2; i++) {
+        struct sockaddr_storage ss;
+        socklen_t len = sizeof(ss);
+        const int r = i ? getpeername(fd, (struct sockaddr *)&ss, &len)
+                        : getsockname(fd, (struct sockaddr *)&ss, &len);
+        ip_addr_t *a = i ? peer : local;
+        if (fd < 0 || r != 0) {
+            return false;
+        }
+        if (ss.ss_family == AF_INET) {
+            ip_addr_set_ip4_u32(a, ((struct sockaddr_in *)&ss)->sin_addr.s_addr);
+        } else if (ss.ss_family == AF_INET6) {
+            const struct in6_addr *v6 = &((struct sockaddr_in6 *)&ss)->sin6_addr;
+            static const uint8_t v4map[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+            if (memcmp(v6->s6_addr, v4map, sizeof(v4map)) == 0) {
+                uint32_t v4;
+                memcpy(&v4, v6->s6_addr + 12, 4);
+                ip_addr_set_ip4_u32(a, v4);
+            } else {
+                IP_SET_TYPE(a, IPADDR_TYPE_V6);
+                memcpy(ip_2_ip6(a)->addr, v6->s6_addr, 16);
+                ip6_addr_clear_zone(ip_2_ip6(a));
+            }
+        } else {
+            return false;
+        }
+    }
+    return IP_GET_TYPE(local) == IP_GET_TYPE(peer);
+}
+
+static bool is_wg(const struct netif *n)
+{
+    return n->name[0] == 'w' && n->name[1] == 'g';
+}
+
+/*
+ * The connection really runs through the tunnel. The local address alone does
+ * not say so: lwIP takes a packet for any of the device's addresses on any
+ * link, so a LAN host or the USB target can route the device's 100.x address
+ * at it and connect from its own address. What it cannot do is see the
+ * replies. So: the local address belongs to the tunnel, the peer is in the
+ * tailnet's range, and no other link would carry the replies to the peer (a
+ * LAN that hands out tailnet-range addresses would).
+ */
 bool kvm_ts_fd_on_tailnet(int fd)
 {
-    char me[48];
-    if (!fd_local_ip(fd, me, sizeof(me))) {
+    ip_addr_t me;
+    ip_addr_t peer;
+    if (!fd_ends(fd, &me, &peer)) {
         return false;
     }
-    if (strncasecmp(me, "fd7a:115c:a1e0:", 15) == 0) {
-        return true; /* the device's address in the tailnet's IPv6 range */
+    const bool v6 = IP_IS_V6_VAL(peer);
+    if (v6) {
+        const uint32_t w0 = lwip_ntohl(ip_2_ip6(&peer)->addr[0]);
+        const uint32_t w1 = lwip_ntohl(ip_2_ip6(&peer)->addr[1]);
+        if (w0 != 0xfd7a115cu || (w1 >> 16) != 0xa1e0u) {
+            return false; /* not fd7a:115c:a1e0::/48 */
+        }
+    } else if ((lwip_ntohl(ip_2_ip4(&peer)->addr) & 0xFFC00000u) != 0x64400000u) {
+        return false; /* not 100.64.0.0/10 */
     }
-    kvm_ts_status_t st;
-    kvm_ts_status(&st);
-    return st.address[0] && strcmp(me, st.address) == 0;
+    bool mine = false;
+    bool elsewhere = false;
+    LOCK_TCPIP_CORE();
+    struct netif *n;
+    NETIF_FOREACH(n)
+    {
+        if (!netif_is_up(n)) {
+            continue;
+        }
+        if (v6) {
+            for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++) {
+                if (!ip6_addr_isvalid(netif_ip6_addr_state(n, i))) {
+                    continue;
+                }
+                const ip6_addr_t *a = netif_ip6_addr(n, i);
+                if (is_wg(n) && ip6_addr_zoneless_eq(a, ip_2_ip6(&me))) {
+                    mine = true;
+                } else if (!is_wg(n) && a->addr[0] == ip_2_ip6(&peer)->addr[0] &&
+                           a->addr[1] == ip_2_ip6(&peer)->addr[1]) {
+                    elsewhere = true; /* the peer's /64 is on-link here */
+                }
+            }
+        } else {
+            const ip4_addr_t *a = netif_ip4_addr(n);
+            const ip4_addr_t *m = netif_ip4_netmask(n);
+            if (ip4_addr_isany(a)) {
+                continue;
+            }
+            if (is_wg(n) && ip4_addr_eq(a, ip_2_ip4(&me))) {
+                mine = true;
+            } else if (!is_wg(n) && ip4_addr_net_eq(a, ip_2_ip4(&peer), m)) {
+                elsewhere = true;
+            }
+        }
+    }
+    UNLOCK_TCPIP_CORE();
+    return mine && !elsewhere;
 }
 
 bool kvm_ts_only_allows(int fd)
@@ -587,8 +683,14 @@ bool kvm_ts_only_allows(int fd)
          * 192.168.4.1, which no other link hands it: kvm_wifi_is_ap_address
          * asks the softAP's interface. */
         struct in_addr a;
+        ip_addr_t l;
+        ip_addr_t p;
+        /* And the peer one of its clients, 192.168.4.0/24: replies to it go
+         * out on the hotspot, so a host elsewhere cannot fake its way in. */
         if ((kvm_wifi_setup_ap_active() || kvm_setting_int("net_mode") == KVM_NET_WIFI_AP) &&
-            inet_pton(AF_INET, me, &a) == 1 && kvm_wifi_is_ap_address(a.s_addr)) {
+            inet_pton(AF_INET, me, &a) == 1 && kvm_wifi_is_ap_address(a.s_addr) &&
+            fd_ends(fd, &l, &p) && IP_IS_V4_VAL(p) &&
+            (lwip_ntohl(ip_2_ip4(&p)->addr) & 0xFFFFFF00u) == 0xC0A80400u) {
             return true;
         }
     }

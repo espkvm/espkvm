@@ -514,7 +514,9 @@ static const kvm_setting_t s_settings[] = {
                 "captures the pointer, such as games and 3D viewers, and for "
                 "SteamOS in game mode, where the absolute one does not move. In "
                 "relative mode the console hides your own cursor while in "
-                "control, so the target's is the only one; Esc gives it back.",
+                "control, so the target's is the only one; Esc gives it back. The "
+                "target gets one USB mouse, of the kind picked here, so a change "
+                "unplugs the device from the target for a moment.",
         .min = 0, .max = ENUM_MAX(s_mouse_choices), .def = 0, .choices = s_mouse_choices, .requires_cap = KVM_CAP_HID,
         .flags = KVM_SF_PROFILE,
     },

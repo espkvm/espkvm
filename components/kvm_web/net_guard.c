@@ -97,6 +97,7 @@ static char s_rev[160];
 /* A change on trial takes effect only at the next restart: until then, being
  * reachable proves nothing about it. RAM, so the restart clears it. */
 static bool s_awaits_restart;
+
 bool kvm_net_guard_restores_usb_net(void)
 {
     return net_snap_holds_usb_net();

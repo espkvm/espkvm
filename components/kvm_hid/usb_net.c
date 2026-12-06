@@ -8,8 +8,8 @@
  * string into a fixed string index that this device uses for another
  * interface, so the fork leaves it out and this file takes its place.
  *
- * Frames to the target are copied and queued from lwIP's thread, and handed to
- * TinyUSB in its own task (usbd_defer_func), which is the only task that may
+ * Frames to the target are copied and queued by whichever task holds lwIP's
+ * core lock, and handed to TinyUSB in its own task (usbd_defer_func), which is the only task that may
  * touch the class. When the NCM transmit buffers are full they wait in the
  * queue for a short retry; when the queue is full lwIP gets ERR_MEM, which TCP
  * treats as "try again" rather than as a lost segment.
@@ -140,7 +140,7 @@ static void drain(void *arg)
     }
 }
 
-/* lwIP's thread. */
+/* Whichever task holds lwIP's core lock (LWIP_TCPIP_CORE_LOCKING). */
 static esp_err_t transmit(void *h, void *buffer, size_t len)
 {
     (void)h;
@@ -214,7 +214,8 @@ static esp_err_t post_attach(esp_netif_t *netif, void *args)
 
 /*
  * Out of the USB task: bringing the interface up waits on lwIP's thread, and
- * lwIP's thread can be waiting to post to the USB task (schedule_drain).
+ * whichever task holds lwIP's core lock (transmit runs there) can be waiting to
+ * post to the USB task (schedule_drain).
  */
 static void link_cb(void *arg)
 {
@@ -227,7 +228,18 @@ static void link_cb(void *arg)
     applied = up;
     if (up) {
         ESP_LOGI(TAG, "link up; asking the target for an address");
+        /* A dropped lease stopped the client (on_got_ip), and a stopped client
+         * survives link down: esp_netif would take the zero address for a
+         * static one and never ask again. Start it here instead. */
+        esp_netif_dhcp_status_t st = ESP_NETIF_DHCP_INIT;
+        (void)esp_netif_dhcpc_get_status(s_netif, &st);
         esp_netif_action_connected(s_netif, NULL, 0, NULL);
+        if (st == ESP_NETIF_DHCP_STOPPED) {
+            const esp_err_t err = esp_netif_dhcpc_start(s_netif);
+            if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+                ESP_LOGW(TAG, "DHCP on the USB link: %s", esp_err_to_name(err));
+            }
+        }
     } else {
         ESP_LOGI(TAG, "link down");
         esp_netif_action_disconnected(s_netif, NULL, 0, NULL);
@@ -321,6 +333,21 @@ const usbd_class_driver_t usb_net_driver = {
     .sof = NULL,
 };
 
+/* The subnet @p ip / @p mask (network order) and the range @p net / @p bits
+ * share an address: the wider of the two masks decides. */
+static bool subnet_hits(uint32_t ip, uint32_t mask, uint32_t net, int bits)
+{
+    const uint32_t m = ntohl(mask) & (0xFFFFFFFFu << (32 - bits));
+    return (ntohl(ip) & m) == (net & m);
+}
+
+/* The whole subnet @p ip / @p mask lies inside @p net / @p bits. */
+static bool subnet_inside(uint32_t ip, uint32_t mask, uint32_t net, int bits)
+{
+    const uint32_t r = 0xFFFFFFFFu << (32 - bits);
+    return (ntohl(mask) & r) == r && (ntohl(ip) & r) == net;
+}
+
 /* esp_netif_find_if: another interface whose subnet overlaps the lease in
  * @p ctx (an esp_netif_ip_info_t). */
 static bool overlaps(esp_netif_t *netif, void *ctx)
@@ -367,12 +394,21 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
      * in a subnet Ethernet or Wi-Fi is on already. Dropped, the
      * link stays up with no address, and the target's next offer is checked
      * the same way when the link comes up again. */
-    const uint32_t a = ntohl(e->ip_info.ip.addr);
+    /* By the whole subnet, not just the address: lwIP sends to the first
+     * link whose subnet holds the destination, ahead of any default route, so
+     * a lease of 1.0.0.2/1 would pull half the internet down the cable. Only
+     * a private range will do. */
+    const uint32_t ip = e->ip_info.ip.addr;
+    const uint32_t mask = e->ip_info.netmask.addr;
     const char *why = NULL;
-    if ((a & 0xFFC00000u) == 0x64400000u) {
+    if (!subnet_inside(ip, mask, 0x0A000000u, 8) && !subnet_inside(ip, mask, 0xAC100000u, 12) &&
+        !subnet_inside(ip, mask, 0xC0A80000u, 16)) {
+        why = "its subnet is not inside 10/8, 172.16/12 or 192.168/16";
+        s_dropped = "range";
+    } else if (subnet_hits(ip, mask, 0x64400000u, 10)) {
         why = "it is in the tailnet's range";
         s_dropped = "range";
-    } else if ((a & 0xFFFFFF00u) == 0xC0A80400u) {
+    } else if (subnet_hits(ip, mask, 0xC0A80400u, 24)) {
         why = "it is in the hotspot's range";
         s_dropped = "range";
     } else if (esp_netif_find_if(overlaps, (void *)&e->ip_info)) {

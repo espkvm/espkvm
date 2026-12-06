@@ -31,7 +31,7 @@ extern "C" {
 typedef enum {
     KVM_USB_FN_KEYBOARD = 0,
     KVM_USB_FN_POINTER,   /**< absolute mouse + media keys */
-    KVM_USB_FN_REL_MOUSE,
+    KVM_USB_FN_REL_MOUSE, /**< relative mouse + media keys, in place of the absolute one */
     KVM_USB_FN_PAD,       /**< gamepad next to the keyboard and mouse */
     KVM_USB_FN_MSC,       /**< virtual media */
     KVM_USB_FN_SERIAL,    /**< serial port (CDC ACM) */
@@ -42,9 +42,9 @@ typedef enum {
 } kvm_usb_fn_t;
 
 #define KVM_USB_FN_BIT(f) (1u << (f))
-#define KVM_USB_FNS_HID                                                                            \
-    (KVM_USB_FN_BIT(KVM_USB_FN_KEYBOARD) | KVM_USB_FN_BIT(KVM_USB_FN_POINTER) |                    \
-     KVM_USB_FN_BIT(KVM_USB_FN_REL_MOUSE))
+/* The keyboard and the mouse in absolute mode; relative mode has
+ * KVM_USB_FN_REL_MOUSE in place of the pointer. */
+#define KVM_USB_FNS_HID (KVM_USB_FN_BIT(KVM_USB_FN_KEYBOARD) | KVM_USB_FN_BIT(KVM_USB_FN_POINTER))
 
 /** The P4 high-speed controller (TinyUSB dwc2_esp32.h). */
 #define KVM_USB_IN_EPS 7         /**< IN endpoints besides EP0 */
@@ -77,9 +77,11 @@ void kvm_usb_budget(uint32_t fns, bool high_speed, kvm_usb_budget_t *out);
  * @param speaker  aud_usb
  * @param video    whether this firmware has USB screen sharing
  * @param net      usb_net
+ * @param rel      mouse_mode is relative: the relative mouse instead of the
+ *                 absolute one. The port has one mouse at a time.
  */
 uint32_t kvm_usb_fns_from_settings(int legacy, int pad, int msc, int serial, int speaker,
-                                   bool video, int net);
+                                   bool video, int net, int rel);
 
 /**
  * Whether the old BIOS keyboard (@p legacy) and the gamepad choice (@p pad)

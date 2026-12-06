@@ -103,7 +103,11 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     (void)arg;
     (void)base;
     (void)id;
-    (void)data;
+    const ip_event_got_ip_t *e = data;
+    const char *key = e->esp_netif ? esp_netif_get_ifkey(e->esp_netif) : NULL;
+    if (key && strcmp(key, "USB_NCM") == 0) {
+        return; /* the target's lease (usb_net.c) is not a way out */
+    }
     s_net_up = true;
     kvm_wg_apply();
 }

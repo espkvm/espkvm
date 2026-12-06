@@ -71,7 +71,7 @@ Useful for what it does today, and honest about the rest.
 |---|---|
 | Video: follows the target's resolution, MJPEG and H.264 | works; H.264 needs HTTPS |
 | Keyboard, mouse, media keys, pasting text in a layout | works; 21 layouts, dead keys included |
-| From a phone or a tablet | works; touch trackpad, pointer stick, pinch zoom and on-screen keyboard |
+| From a phone or a tablet | works; touch trackpad or direct touch with a loupe, pointer stick, pinch zoom and on-screen keyboard |
 | Several viewers, one in control | works; plus a view-only sign-in for others |
 | VNC: TigerVNC and other clients with Open H.264 or Tight encoding, over TLS | new, off by default |
 | Virtual media: boot the target from an image | works; from microSD, the device's flash, a web server or the browser's computer; picked in the console or with the buttons on the device's screen |

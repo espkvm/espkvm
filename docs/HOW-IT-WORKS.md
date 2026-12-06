@@ -11,7 +11,7 @@
 | Alt+Tab, Ctrl+W and the Windows key reaching the target | works in Chrome and Edge; full screen, with control taken, and the keyboard lock button on (the keyboard with a padlock). With it, Esc reaches the target in relative mouse mode too. Firefox and Safari have no way to give a page those keys |
 | Waking a sleeping target from the keyboard | works; over USB, if the machine allows it. Otherwise Wake-on-LAN or the ATX button |
 | Pasting text with a keyboard layout | works; US English, Russian, Czech, Ukrainian, Lithuanian. Sixteen Western layouts are built from the Windows and Linux layout data and checked against it, not yet tried on every target: German, French, Spanish, English (UK), Italian, English (US, international), Portuguese, Portuguese (Brazil), Spanish (Latin America), Swedish / Finnish, Norwegian, Danish, Polish, Belgian, Swiss German, Swiss French |
-| Use from a phone or tablet | works; touch trackpad, pinch zoom and on-screen keyboard |
+| Use from a phone or tablet | works; touch trackpad or direct touch with a loupe, pinch zoom and on-screen keyboard |
 | The console in other languages | English built in; other languages as files, see [TRANSLATING.md](TRANSLATING.md) |
 | Multiple viewers, one in control at a time with takeover | works |
 | User-defined key macros | works; the commands are in [SCRIPTS.md](SCRIPTS.md) |
