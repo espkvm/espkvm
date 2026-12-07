@@ -46,6 +46,11 @@ static value_t *s_values;
 static value_t *s_over;
 static bool *s_over_set;
 static SemaphoreHandle_t s_mu;
+/* Held by a save from its checks to its writes, by a single setter while it
+ * stores, and by anything that changes which profile is active, so a write is
+ * weighed and kept against one profile and one set of values. Taken before the
+ * profiles' lock and s_mu, and never held while subscribers are told. */
+static SemaphoreHandle_t s_apply_mu;
 static subscriber_t s_subs[MAX_SUBSCRIBERS];
 static uint8_t s_sub_count;
 /* This install's random id, read or made on first use; a reset forgets it. */
@@ -62,6 +67,20 @@ static void unlock(void)
 {
     if (s_mu) {
         xSemaphoreGive(s_mu);
+    }
+}
+
+void settings_apply_lock(void)
+{
+    if (s_apply_mu) {
+        xSemaphoreTake(s_apply_mu, portMAX_DELAY);
+    }
+}
+
+void settings_apply_unlock(void)
+{
+    if (s_apply_mu) {
+        xSemaphoreGive(s_apply_mu);
     }
 }
 
@@ -277,7 +296,8 @@ esp_err_t kvm_settings_init(void)
     ESP_RETURN_ON_FALSE(s_table && s_count, ESP_ERR_INVALID_STATE, TAG, "empty settings table");
 
     s_mu = xSemaphoreCreateMutex();
-    ESP_RETURN_ON_FALSE(s_mu, ESP_ERR_NO_MEM, TAG, "mutex");
+    s_apply_mu = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_mu && s_apply_mu, ESP_ERR_NO_MEM, TAG, "mutex");
 
     s_values = calloc(s_count, sizeof(value_t));
     s_over = calloc(s_count, sizeof(value_t));
@@ -400,6 +420,60 @@ static esp_err_t persist_str(const char *key, const char *value)
     return err;
 }
 
+/*
+ * Write a checked value into Default or the active profile and keep it, without
+ * telling the subscribers: the caller does, once no lock is held.
+ */
+static esp_err_t store_int(size_t idx, int32_t value, bool *changed)
+{
+    const kvm_setting_t *d = &s_table[idx];
+    lock();
+    const bool to_profile = (d->flags & KVM_SF_PROFILE) && profiles_custom_active();
+    *changed = eff(idx)->i != value;
+    if (!to_profile) {
+        s_values[idx].i = value;
+    } else if (*changed) {
+        s_over[idx].i = value;
+        s_over_set[idx] = true;
+    }
+    unlock();
+
+    if (!*changed) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    if (to_profile) {
+        cJSON *n = cJSON_CreateNumber(value);
+        err = n ? profiles_store(d->key, n) : ESP_ERR_NO_MEM;
+        cJSON_Delete(n);
+    } else {
+        err = persist_int(d->key, value);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "persist '%s': %s", d->key, esp_err_to_name(err));
+    }
+    return err;
+}
+
+/* WireGuard and Tailscale share one WireGuard stack, so only one may be on:
+ * a write about to turn one on first turns the other off, under the same
+ * apply lock, so nothing ever reads both as on. Returns the index of the one
+ * turned off, or -1 when nothing else changed. */
+static int other_vpn_off(size_t idx, int32_t value)
+{
+    const char *key = s_table[idx].key;
+    const char *other = strcmp(key, "wg_enable") == 0   ? "ts_enable"
+                        : strcmp(key, "ts_enable") == 0 ? "wg_enable"
+                                                        : NULL;
+    if (!other || !value) {
+        return -1;
+    }
+    const int o = find_index(other);
+    bool off = false;
+    (void)store_int((size_t)o, 0, &off);
+    return off ? o : -1;
+}
+
 esp_err_t kvm_setting_set_int(const char *key, int32_t value)
 {
     ESP_RETURN_ON_FALSE(s_values, ESP_ERR_INVALID_STATE, TAG, "not initialised");
@@ -410,32 +484,17 @@ esp_err_t kvm_setting_set_int(const char *key, int32_t value)
     ESP_RETURN_ON_FALSE(value >= numeric_min(d) && value <= numeric_max(d), ESP_ERR_INVALID_ARG, TAG,
                         "'%s' out of range", key);
 
-    lock();
-    const bool to_profile = (d->flags & KVM_SF_PROFILE) && profiles_custom_active();
-    bool changed = eff((size_t)idx)->i != value;
-    if (!to_profile) {
-        s_values[idx].i = value;
-    } else if (changed) {
-        s_over[idx].i = value;
-        s_over_set[idx] = true;
+    bool changed;
+    settings_apply_lock(); /* the profile it goes to stays the one it is stored in */
+    const int off = other_vpn_off((size_t)idx, value);
+    const esp_err_t err = store_int((size_t)idx, value, &changed);
+    settings_apply_unlock();
+    if (changed) {
+        notify(key);
     }
-    unlock();
-
-    if (!changed) {
-        return ESP_OK;
+    if (off >= 0) {
+        notify(s_table[off].key);
     }
-    esp_err_t err;
-    if (to_profile) {
-        cJSON *n = cJSON_CreateNumber(value);
-        err = n ? profiles_store(key, n) : ESP_ERR_NO_MEM;
-        cJSON_Delete(n);
-    } else {
-        err = persist_int(key, value);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "persist '%s': %s", key, esp_err_to_name(err));
-    }
-    notify(key);
     return err;
 }
 
@@ -445,6 +504,39 @@ static bool ascii_ok(const char *s)
         if ((unsigned char)*s < 0x20 || (unsigned char)*s > 0x7e) return false;
     }
     return true;
+}
+
+/* store_int() for a string. */
+static esp_err_t store_str(size_t idx, const char *value, bool *changed)
+{
+    const kvm_setting_t *d = &s_table[idx];
+    lock();
+    const bool to_profile = (d->flags & KVM_SF_PROFILE) && profiles_custom_active();
+    *changed = strcmp(eff(idx)->s, value) != 0;
+    if (*changed) {
+        value_t *v = to_profile ? &s_over[idx] : &s_values[idx];
+        strlcpy(v->s, value, (size_t)d->max_len + 1u);
+        if (to_profile) {
+            s_over_set[idx] = true;
+        }
+    }
+    unlock();
+
+    if (!*changed) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    if (to_profile) {
+        cJSON *n = cJSON_CreateString(value);
+        err = n ? profiles_store(d->key, n) : ESP_ERR_NO_MEM;
+        cJSON_Delete(n);
+    } else {
+        err = persist_str(d->key, value);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "persist '%s': %s", d->key, esp_err_to_name(err));
+    }
+    return err;
 }
 
 esp_err_t kvm_setting_set_str(const char *key, const char *value)
@@ -458,33 +550,13 @@ esp_err_t kvm_setting_set_str(const char *key, const char *value)
     ESP_RETURN_ON_FALSE(!(d->flags & KVM_SF_ASCII) || ascii_ok(value), ESP_ERR_INVALID_ARG, TAG,
                         "'%s' takes only printable ASCII", key);
 
-    lock();
-    const bool to_profile = (d->flags & KVM_SF_PROFILE) && profiles_custom_active();
-    bool changed = strcmp(eff((size_t)idx)->s, value) != 0;
+    bool changed;
+    settings_apply_lock();
+    const esp_err_t err = store_str((size_t)idx, value, &changed);
+    settings_apply_unlock();
     if (changed) {
-        value_t *v = to_profile ? &s_over[idx] : &s_values[idx];
-        strlcpy(v->s, value, (size_t)d->max_len + 1u);
-        if (to_profile) {
-            s_over_set[idx] = true;
-        }
+        notify(key);
     }
-    unlock();
-
-    if (!changed) {
-        return ESP_OK;
-    }
-    esp_err_t err;
-    if (to_profile) {
-        cJSON *n = cJSON_CreateString(value);
-        err = n ? profiles_store(key, n) : ESP_ERR_NO_MEM;
-        cJSON_Delete(n);
-    } else {
-        err = persist_str(key, value);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "persist '%s': %s", key, esp_err_to_name(err));
-    }
-    notify(key);
     return err;
 }
 
@@ -525,6 +597,7 @@ esp_err_t kvm_settings_reset(void)
     char id[KVM_INSTALL_ID_LEN + 1];
     kvm_install_id(id);
 
+    settings_apply_lock();
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
     if (err == ESP_OK) {
@@ -548,6 +621,7 @@ esp_err_t kvm_settings_reset(void)
         }
     }
     unlock();
+    settings_apply_unlock();
 
     ESP_LOGW(TAG, "settings reset to defaults");
     notify("*");
@@ -1026,6 +1100,26 @@ static esp_err_t check_usb_net_auth(const cJSON *root, char *err, size_t err_len
     return ESP_OK;
 }
 
+/*
+ * WireGuard and Tailscale share one WireGuard stack, so one at a time: turning
+ * one on turns the other off (main.c). A save that turns both on asks for
+ * neither in particular, and is refused.
+ */
+static bool turns_on(const cJSON *root, const char *key)
+{
+    const cJSON *it = cJSON_GetObjectItemCaseSensitive(root, key);
+    return cJSON_IsTrue(it) || (cJSON_IsNumber(it) && (int32_t)it->valuedouble != 0);
+}
+
+static esp_err_t check_vpn(const cJSON *root, char *err, size_t err_len)
+{
+    if (turns_on(root, "wg_enable") && turns_on(root, "ts_enable")) {
+        return refuse("WireGuard and Tailscale cannot both be on: turn on one of them.", err,
+                      err_len);
+    }
+    return ESP_OK;
+}
+
 esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
 {
     if (err && err_len) {
@@ -1113,6 +1207,20 @@ esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
         }
     }
 
+    bool *changed = calloc(s_count, sizeof(bool));
+    int implied = -1; /* a VPN turned off by the other being turned on */
+    if (!changed) {
+        cJSON_Delete(root);
+        if (err) {
+            strlcpy(err, "out of memory", err_len);
+        }
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* The checks and the writes as one: a profile picked, or another save
+     * written, between them would land this save on values it was not weighed
+     * against. */
+    settings_apply_lock();
     esp_err_t pin_err = check_pins(root, err, err_len);
     if (pin_err == ESP_OK) {
         pin_err = check_usb(root, err, err_len);
@@ -1120,24 +1228,46 @@ esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
     if (pin_err == ESP_OK) {
         pin_err = check_usb_net_auth(root, err, err_len);
     }
-    if (pin_err != ESP_OK) {
-        cJSON_Delete(root);
-        return pin_err;
+    if (pin_err == ESP_OK) {
+        pin_err = check_vpn(root, err, err_len);
     }
-
-    for (cJSON *it = root->child; it; it = it->next) {
-        const kvm_setting_t *d = &s_table[find_index(it->string)];
-        if (d->type == KVM_VT_STR) {
-            (void)kvm_setting_set_str(d->key, it->valuestring);
-        } else if (cJSON_IsBool(it)) {
-            (void)kvm_setting_set_int(d->key, cJSON_IsTrue(it) ? 1 : 0);
-        } else {
-            (void)kvm_setting_set_int(d->key, (int32_t)it->valuedouble);
+    if (pin_err == ESP_OK) {
+        for (cJSON *it = root->child; it; it = it->next) {
+            const size_t idx = (size_t)find_index(it->string);
+            bool c = false;
+            if (s_table[idx].type == KVM_VT_STR) {
+                (void)store_str(idx, it->valuestring, &c);
+            } else {
+                const int32_t v = cJSON_IsBool(it) ? (cJSON_IsTrue(it) ? 1 : 0)
+                                                    : (int32_t)it->valuedouble;
+                const int off = other_vpn_off(idx, v);
+                if (off >= 0) {
+                    changed[off] = true;
+                    if (!cJSON_GetObjectItemCaseSensitive(root, s_table[off].key)) {
+                        implied = off;
+                    }
+                }
+                (void)store_int(idx, v, &c);
+            }
+            changed[idx] = changed[idx] || c;
         }
     }
+    settings_apply_unlock();
 
+    /* Told once every value is written, in the order the save names them,
+     * then the VPN the save turned off without naming it. */
+    for (cJSON *it = root->child; it && pin_err == ESP_OK; it = it->next) {
+        const size_t idx = (size_t)find_index(it->string);
+        if (changed[idx]) {
+            notify(s_table[idx].key);
+        }
+    }
+    if (pin_err == ESP_OK && implied >= 0) {
+        notify(s_table[implied].key);
+    }
+    free(changed);
     cJSON_Delete(root);
-    return ESP_OK;
+    return pin_err;
 }
 
 size_t settings_count(void)

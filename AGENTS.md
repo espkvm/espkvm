@@ -113,9 +113,10 @@ docs/             HARDWARE-NOTES.md (measured facts), PORTING.md
   link. kvm_wg uses its classic mode (own UDP socket, direct output to the peer);
   kvm_ts uses microlink's magicsock mode (DERP/DISCO). Consequences to keep in
   mind: (1) `wireguardif_disable_socket_bind()` is a GLOBAL toggle microlink flips
-  for magicsock, so only ONE backend may be active at a time - `main.c` enforces
-  it (enabling one clears the other), and switching TS->WG at runtime may need a
-  reboot; (2) the raw lwIP `netif_add` still aliases esp_netif's handle in
+  for magicsock, so only ONE backend may be active at a time - the settings store
+  enforces it (a write that enables one clears the other, under the save's lock;
+  `kvm_vpn_wake.h` wakes the one that is off first), and switching TS->WG at
+  runtime may need a reboot; (2) the raw lwIP `netif_add` still aliases esp_netif's handle in
   `netif->state`, so `CONFIG_ESP_NETIF_BRIDGE_EN=y` stays (flips
   `LWIP_ESP_NETIF_DATA` on); (3) microlink calls raw lwIP from its own tasks, so
   `CONFIG_LWIP_TCPIP_CORE_LOCKING=y` is required and those calls take the core

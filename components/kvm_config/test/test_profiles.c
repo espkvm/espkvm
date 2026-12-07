@@ -5,10 +5,13 @@
  * Device profiles over the real settings store and table, on a fake NVS.
  * Each boot() is a forked child, so a restart starts from what is stored.
  */
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cJSON.h"
@@ -16,8 +19,10 @@
 #include "kvm_settings.h"
 #include "usb_budget.h"
 #include "nvs.h"
+#include "settings_priv.h"
 
-static int failures;
+/* Atomic: a race test checks from a second thread too. */
+static _Atomic int failures;
 
 #define CHECK(cond)                                                 \
     do {                                                            \
@@ -42,12 +47,19 @@ const char *kvm_board_reserved_by(int gpio)
 
 static int s_notified;
 static char s_last_key[32];
+/* A race test's two threads can both notify. */
+static pthread_mutex_t s_notify_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void on_change(const char *key, void *user)
 {
     (void)user;
+    /* As main.c's subscriber may: a setter, here one that changes nothing. A
+     * subscriber told with the save's lock still held would hang on it. */
+    CHECK(kvm_setting_set_int("jiggle_s", kvm_setting_int("jiggle_s")) == ESP_OK);
+    pthread_mutex_lock(&s_notify_mu);
     s_notified++;
     strncpy(s_last_key, key, sizeof(s_last_key) - 1);
+    pthread_mutex_unlock(&s_notify_mu);
 }
 
 static void boot(void)
@@ -62,6 +74,7 @@ static int run(void (*phase)(void))
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
+        alarm(60); /* a phase that hangs is ended, and counts as failed */
         boot();
         phase();
         fflush(stdout);
@@ -69,6 +82,10 @@ static int run(void (*phase)(void))
     }
     int status = 0;
     waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status)) {
+        printf("FAIL a phase ended on signal %d (%s)\n", WTERMSIG(status),
+               WTERMSIG(status) == SIGALRM ? "it hung" : "it crashed");
+    }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 }
 
@@ -596,7 +613,7 @@ static void usb_net_default_blocks(void)
 }
 
 /* What net_guard says: undoing the change on trial would turn the USB network on. */
-static bool s_restores;
+static _Atomic bool s_restores;
 static bool restores(void)
 {
     return s_restores;
@@ -642,17 +659,6 @@ static void usb_net_settled(void)
     kvm_settings_usb_net_trial(NULL);
 }
 
-/* A put-back that finishes while a save is being checked: it writes the USB
- * network back on, then lets go of the hold, as net_snap_put_back does. */
-static bool put_back_now(void)
-{
-    if (s_restores) {
-        s_restores = false;
-        CHECK(kvm_setting_set_int("usb_net", 1) == ESP_OK);
-    }
-    return false;
-}
-
 /* Default only, with the USB network, the old BIOS keyboard and the gamepad off. */
 static void usb_slate(void)
 {
@@ -666,18 +672,337 @@ static void usb_slate(void)
     CHECK(kvm_setting_set_int("usb_pad", 0) == ESP_OK);
 }
 
-/* The check reads the hold before the setting, so a put-back between the two
- * reads cannot leave the network back on next to the old BIOS keyboard. */
+/*
+ * A second task that acts in the middle of a write: started from a hook, it
+ * runs until it is done or waits for a lock, and only then does the write go
+ * on. A write that holds the settings until it is kept makes the task wait for
+ * it, so the task goes after.
+ */
+static void (*s_other)(void);
+static pthread_mutex_t s_ev_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_ev_cv = PTHREAD_COND_INITIALIZER;
+static bool s_other_done, s_other_waits;
+static _Thread_local bool t_is_other;
+static pthread_t s_other_thread;
+static bool s_other_started;
+/* The hook's call that starts it: 1 in the USB check, 2 in the login check. */
+static int s_other_at = 1, s_hook_calls;
+/* Start it at the next mutex let go of on this thread instead. */
+static _Atomic bool s_at_give;
+
+void stub_mutex_contended(void)
+{
+    if (t_is_other) {
+        pthread_mutex_lock(&s_ev_mu);
+        s_other_waits = true;
+        pthread_cond_broadcast(&s_ev_cv);
+        pthread_mutex_unlock(&s_ev_mu);
+    }
+}
+
+static void *other_task(void *arg)
+{
+    (void)arg;
+    t_is_other = true;
+    s_other();
+    pthread_mutex_lock(&s_ev_mu);
+    s_other_done = true;
+    pthread_cond_broadcast(&s_ev_cv);
+    pthread_mutex_unlock(&s_ev_mu);
+    return NULL;
+}
+
+static void start_other_now(void)
+{
+    s_other_started = true;
+    s_other_done = s_other_waits = false;
+    CHECK(pthread_create(&s_other_thread, NULL, other_task, NULL) == 0);
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 10;
+    pthread_mutex_lock(&s_ev_mu);
+    int rc = 0;
+    while (!s_other_done && !s_other_waits && rc == 0) {
+        rc = pthread_cond_timedwait(&s_ev_cv, &s_ev_mu, &until);
+    }
+    CHECK(s_other_done || s_other_waits);
+    pthread_mutex_unlock(&s_ev_mu);
+}
+
+/* Set while every state the store lets go of is checked for both VPNs on. */
+static _Atomic int s_both_on;
+static bool s_watch_gives;
+/* Set to start the other task once a save has written the USB network on. */
+static bool s_at_net_on;
+
+void stub_mutex_given(void)
+{
+    static _Thread_local bool t_checking;
+    if (t_checking) {
+        return;
+    }
+    t_checking = true;
+    if (s_watch_gives) {
+        s_both_on += kvm_setting_int("wg_enable") && kvm_setting_int("ts_enable");
+    }
+    const bool net_on = !t_is_other && s_at_net_on && kvm_setting_int("usb_net") == 1;
+    t_checking = false;
+    if (!t_is_other && (s_at_give || net_on) && s_other && !s_other_started) {
+        s_at_give = s_at_net_on = false;
+        start_other_now();
+    }
+}
+
+/* The trial hook: starts the other task at its turn, then says whether a
+ * network change on trial would put the USB network back on. */
+static bool start_other(void)
+{
+    if (s_other && !s_other_started && ++s_hook_calls == s_other_at) {
+        start_other_now();
+    }
+    return s_restores;
+}
+
+/* Waits for the other task and checks that it ran. */
+static void join_other(void)
+{
+    CHECK(s_other_started);
+    if (s_other_started) {
+        pthread_join(s_other_thread, NULL);
+        CHECK(s_other_done);
+    }
+    s_other = NULL;
+    s_other_started = false;
+    s_other_at = 1;
+    s_hook_calls = 0;
+    s_at_give = false;
+    kvm_settings_usb_net_trial(NULL);
+}
+
+/* A put-back that finishes while a save is being checked: it writes the USB
+ * network back on, then lets go of the hold, as net_snap_put_back does. */
+static void put_back(void)
+{
+    CHECK(kvm_setting_set_int("usb_net", 1) == ESP_OK);
+    s_restores = false;
+}
+
+/* A put-back during the check cannot leave the network back on next to the
+ * old BIOS keyboard. */
 static void usb_net_put_back_race(void)
 {
     char err[KVM_SETTINGS_ERR_LEN] = "";
     usb_slate();
-    kvm_settings_usb_net_trial(put_back_now);
+    s_other = put_back;
+    kvm_settings_usb_net_trial(start_other);
     s_restores = true;
     CHECK(kvm_settings_apply_json("{\"usb_legacy\":true}", err, sizeof(err)) != ESP_OK);
+    join_other();
     CHECK(kvm_setting_int("usb_net") == 1 && kvm_setting_int("usb_legacy") == 0);
-    kvm_settings_usb_net_trial(NULL);
+    CHECK(!s_restores);
     usb_slate();
+}
+
+/* Default's own USB network next to its own keyboard and gamepad modes. */
+static bool default_usb_sound(void)
+{
+    return !settings_default_int("usb_net") ||
+           kvm_usb_net_fits(settings_default_int("usb_legacy"), settings_default_int("usb_pad"));
+}
+
+static uint8_t s_switch_to;
+
+static void select_switch_to(void)
+{
+    bool reboot = false;
+    CHECK(kvm_profiles_select(s_switch_to, false, &reboot) == ESP_OK);
+}
+
+/* A profile picked while a save is checked: the save is weighed in Default,
+ * which clears its pad-only gamepad, and must not be written half into the
+ * new profile, leaving Default with the network and the gamepad together. */
+static void save_across_switch(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    usb_slate();
+    CHECK(kvm_setting_set_int("usb_pad", 2) == ESP_OK);
+    CHECK(kvm_profiles_create("{\"from\":\"empty\",\"select\":false}", &s_switch_to, &reboot,
+                              err, sizeof(err)) == ESP_OK);
+    s_other = select_switch_to;
+    kvm_settings_usb_net_trial(start_other);
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true,\"usb_pad\":0}", err, sizeof(err)) ==
+          ESP_OK);
+    join_other();
+    CHECK(kvm_profiles_active() == s_switch_to);
+    CHECK(default_usb_sound());
+    CHECK(settings_default_int("usb_pad") == 0);
+    usb_slate();
+}
+
+/* The same switch, started between the save's two writes: it waits for the
+ * second one too. */
+static void switch_mid_save(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    usb_slate();
+    CHECK(kvm_setting_set_int("usb_pad", 2) == ESP_OK);
+    CHECK(kvm_profiles_create("{\"from\":\"empty\",\"select\":false}", &s_switch_to, &reboot,
+                              err, sizeof(err)) == ESP_OK);
+    s_other = select_switch_to;
+    s_at_net_on = true;
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true,\"usb_pad\":0}", err, sizeof(err)) ==
+          ESP_OK);
+    join_other();
+    CHECK(kvm_profiles_active() == s_switch_to);
+    CHECK(default_usb_sound());
+    CHECK(settings_default_int("usb_pad") == 0);
+    usb_slate();
+}
+
+static void save_pad_alone(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    (void)kvm_settings_apply_json("{\"usb_pad\":2}", err, sizeof(err));
+}
+
+/* Two saves at once, each sound on its own: the second is weighed against
+ * the first, not against what was there before either. */
+static void saves_at_once(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    usb_slate();
+    s_other = save_pad_alone;
+    s_other_at = 2; /* past the USB check, which has weighed the gamepad off */
+    kvm_settings_usb_net_trial(start_other);
+    CHECK(kvm_settings_apply_json("{\"usb_net\":true}", err, sizeof(err)) == ESP_OK);
+    join_other();
+    CHECK(default_usb_sound());
+    CHECK(kvm_setting_int("usb_net") == 1 && kvm_setting_int("usb_pad") == 0);
+    usb_slate();
+}
+
+/* A profile picked while a single value is being kept: the value stays in the
+ * profile that was active when it was set. */
+static void setter_across_switch(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    uint8_t first = 0;
+    usb_slate();
+    CHECK(kvm_profiles_create("{\"from\":\"empty\"}", &first, &reboot, err, sizeof(err)) ==
+          ESP_OK);
+    CHECK(kvm_profiles_create("{\"from\":\"empty\",\"select\":false}", &s_switch_to, &reboot,
+                              err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_profiles_active() == first);
+    s_other = select_switch_to;
+    s_at_give = true;
+    CHECK(kvm_setting_set_int("usb_pad", 3) == ESP_OK);
+    join_other();
+    CHECK(kvm_profiles_active() == s_switch_to && kvm_setting_int("usb_pad") == 0);
+    CHECK(kvm_profiles_select(first, false, &reboot) == ESP_OK);
+    CHECK(kvm_setting_int("usb_pad") == 3);
+    usb_slate();
+}
+
+/* The same for a string: a profile picked while the setter stores a value
+ * waits for it, so the value lands in the profile it was set in. */
+static void str_setter_across_switch(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    bool reboot = false;
+    uint8_t first = 0;
+    CHECK(kvm_profiles_create("{\"from\":\"empty\"}", &first, &reboot, err, sizeof(err)) ==
+          ESP_OK);
+    CHECK(kvm_profiles_create("{\"from\":\"empty\",\"select\":false}", &s_switch_to, &reboot,
+                              err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_profiles_active() == first);
+    s_other = select_switch_to;
+    s_at_give = true;
+    CHECK(kvm_setting_set_str("ui_hidden", "serial") == ESP_OK);
+    join_other();
+    CHECK(kvm_profiles_active() == s_switch_to && strcmp(kvm_setting_str("ui_hidden"), "") == 0);
+    CHECK(kvm_profiles_select(first, false, &reboot) == ESP_OK);
+    CHECK(strcmp(kvm_setting_str("ui_hidden"), "serial") == 0);
+}
+
+/* One WireGuard stack: a save that turns both on is refused, and one that
+ * turns one on leaves the other to main.c to turn off. */
+static void both_vpns(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    CHECK(kvm_settings_apply_json("{\"wg_enable\":true,\"ts_enable\":true}", err, sizeof(err)) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(strstr(err, "WireGuard and Tailscale") != NULL);
+    CHECK(kvm_settings_apply_json("{\"wg_enable\":1,\"ts_enable\":1}", err, sizeof(err)) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(kvm_setting_int("wg_enable") == 0 && kvm_setting_int("ts_enable") == 0);
+    CHECK(kvm_settings_apply_json("{\"wg_enable\":false,\"ts_enable\":true}", err, sizeof(err)) ==
+          ESP_OK);
+    CHECK(kvm_setting_int("ts_enable") == 1);
+}
+
+/* What each VPN key's subscriber sees: never both VPNs stored as on. */
+static _Atomic int s_wg_told, s_ts_told;
+static char s_told[96];
+
+static void vpn_watch(const char *key, void *user)
+{
+    (void)user;
+    s_wg_told += strcmp(key, "wg_enable") == 0;
+    s_ts_told += strcmp(key, "ts_enable") == 0;
+    if (strlen(s_told) + strlen(key) + 2 < sizeof(s_told)) {
+        strcat(s_told, s_told[0] ? "," : "");
+        strcat(s_told, key);
+    }
+    if ((strncmp(key, "wg_", 3) == 0 || strncmp(key, "ts_", 3) == 0) &&
+        kvm_setting_int("wg_enable") && kvm_setting_int("ts_enable")) {
+        s_both_on++;
+    }
+}
+
+/* A save that hands the shared WireGuard stack over without naming the one
+ * giving it up: that one is off before the other is on, for anyone reading
+ * the settings meanwhile, and it is told after the keys the save names. */
+static void vpn_handover(void)
+{
+    char err[KVM_SETTINGS_ERR_LEN] = "";
+    CHECK(kvm_settings_subscribe(vpn_watch, NULL) == ESP_OK);
+    CHECK(kvm_setting_set_int("wg_enable", 1) == ESP_OK);
+    s_watch_gives = true;
+    s_wg_told = s_ts_told = 0;
+    s_told[0] = '\0';
+    CHECK(kvm_settings_apply_json("{\"ts_hostname\":\"new-host\",\"ts_enable\":true}", err,
+                                  sizeof(err)) == ESP_OK);
+    CHECK(kvm_setting_int("ts_enable") == 1 && kvm_setting_int("wg_enable") == 0);
+    CHECK(strcmp(s_told, "ts_hostname,ts_enable,wg_enable") == 0);
+
+    s_wg_told = s_ts_told = 0;
+    CHECK(kvm_settings_apply_json("{\"wg_address\":\"192.0.2.2/32\",\"wg_enable\":1}", err,
+                                  sizeof(err)) == ESP_OK);
+    CHECK(kvm_setting_int("wg_enable") == 1 && kvm_setting_int("ts_enable") == 0);
+    CHECK(s_wg_told == 1 && s_ts_told == 1);
+
+    /* Naming the one it turns off after the one it turns on. */
+    s_wg_told = s_ts_told = 0;
+    CHECK(kvm_settings_apply_json("{\"ts_enable\":true,\"wg_enable\":false}", err,
+                                  sizeof(err)) == ESP_OK);
+    CHECK(kvm_setting_int("ts_enable") == 1 && kvm_setting_int("wg_enable") == 0);
+    CHECK(s_wg_told == 1 && s_ts_told == 1);
+
+    s_wg_told = s_ts_told = 0;
+    CHECK(kvm_setting_set_int("wg_enable", 1) == ESP_OK);
+    CHECK(kvm_setting_int("wg_enable") == 1 && kvm_setting_int("ts_enable") == 0);
+    CHECK(s_wg_told == 1 && s_ts_told == 1);
+
+    /* Turning one off leaves the other as it is. */
+    s_wg_told = s_ts_told = 0;
+    CHECK(kvm_setting_set_int("wg_enable", 0) == ESP_OK);
+    CHECK(kvm_setting_int("wg_enable") == 0 && kvm_setting_int("ts_enable") == 0);
+    CHECK(s_wg_told == 1 && s_ts_told == 0);
+    s_watch_gives = false;
+    CHECK(s_both_on == 0);
 }
 
 int main(void)
@@ -705,6 +1030,13 @@ int main(void)
     fake_nvs_clear();
     bad += run(usb_net_settled);
     bad += run(usb_net_put_back_race);
+    bad += run(save_across_switch);
+    bad += run(switch_mid_save);
+    bad += run(saves_at_once);
+    bad += run(setter_across_switch);
+    bad += run(str_setter_across_switch);
+    bad += run(both_vpns);
+    bad += run(vpn_handover);
     if (bad) {
         printf("profiles: %d phase(s) failed\n", bad);
         return 1;

@@ -106,6 +106,21 @@ static void unlock(void)
     }
 }
 
+/* For a change to which profile is active or to its values: a settings save
+ * then waits, and is never weighed against one profile and written into
+ * another (settings_apply_lock). */
+static void switch_lock(void)
+{
+    settings_apply_lock();
+    lock();
+}
+
+static void switch_unlock(void)
+{
+    unlock();
+    settings_apply_unlock();
+}
+
 static void copy_str(char *dst, size_t cap, const cJSON *obj, const char *key)
 {
     const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
@@ -574,7 +589,7 @@ esp_err_t kvm_profiles_create(const char *json, uint8_t *id, bool *reboot, char 
         return res;
     }
 
-    lock();
+    switch_lock();
     uint8_t free_id = 0;
     for (uint8_t i = 1; i <= KVM_PROFILES_MAX && !free_id; i++) {
         if (!s_p[i].used) {
@@ -582,7 +597,7 @@ esp_err_t kvm_profiles_create(const char *json, uint8_t *id, bool *reboot, char 
         }
     }
     if (!free_id) {
-        unlock();
+        switch_unlock();
         cJSON_Delete(p.set);
         cJSON_Delete(extra);
         snprintf(err, err_len, "there are already %d profiles", KVM_PROFILES_MAX);
@@ -607,7 +622,7 @@ esp_err_t kvm_profiles_create(const char *json, uint8_t *id, bool *reboot, char 
         (void)save_active();
         hold_for_this_device();
     }
-    unlock();
+    switch_unlock();
     finish_switch(changed);
     *id = free_id;
     ESP_LOGI(TAG, "made profile %u \"%s\"", free_id, p.name);
@@ -630,9 +645,9 @@ esp_err_t kvm_profiles_update(const char *json, bool *reboot, char *err, size_t 
         return ESP_ERR_NOT_ALLOWED;
     }
 
-    lock();
+    switch_lock();
     if (id < 1 || id > KVM_PROFILES_MAX || !s_p[id].used) {
-        unlock();
+        switch_unlock();
         cJSON_Delete(body);
         snprintf(err, err_len, "no profile %d", id);
         return ESP_ERR_NOT_FOUND;
@@ -664,7 +679,7 @@ esp_err_t kvm_profiles_update(const char *json, bool *reboot, char *err, size_t 
     }
     cJSON_Delete(body);
     if (res != ESP_OK) {
-        unlock();
+        switch_unlock();
         cJSON_Delete(next.set);
         return res;
     }
@@ -672,7 +687,7 @@ esp_err_t kvm_profiles_update(const char *json, bool *reboot, char *err, size_t 
     s_p[id] = next;
     res = save_profile((uint8_t)id);
     bool *changed = id == s_active ? switch_to((uint8_t)id, reboot) : NULL;
-    unlock();
+    switch_unlock();
     finish_switch(changed);
     return res;
 }
@@ -683,9 +698,9 @@ esp_err_t kvm_profiles_delete(uint8_t id, bool *reboot)
     if (id == KVM_PROFILE_DEFAULT) {
         return ESP_ERR_NOT_ALLOWED;
     }
-    lock();
+    switch_lock();
     if (id > KVM_PROFILES_MAX || !s_p[id].used) {
-        unlock();
+        switch_unlock();
         return ESP_ERR_NOT_FOUND;
     }
     bool *changed = NULL;
@@ -697,7 +712,7 @@ esp_err_t kvm_profiles_delete(uint8_t id, bool *reboot)
     cJSON_Delete(s_p[id].set);
     memset(&s_p[id], 0, sizeof(s_p[id]));
     esp_err_t res = save_profile(id);
-    unlock();
+    switch_unlock();
     finish_switch(changed);
     return res;
 }
@@ -705,9 +720,9 @@ esp_err_t kvm_profiles_delete(uint8_t id, bool *reboot)
 esp_err_t kvm_profiles_select(uint8_t id, bool manual, bool *reboot)
 {
     *reboot = false;
-    lock();
+    switch_lock();
     if (id > KVM_PROFILES_MAX || !s_p[id].used) {
-        unlock();
+        switch_unlock();
         return ESP_ERR_NOT_FOUND;
     }
     bool *changed = NULL;
@@ -722,7 +737,7 @@ esp_err_t kvm_profiles_select(uint8_t id, bool manual, bool *reboot)
         }
         ESP_LOGI(TAG, "profile %u \"%s\" (%s)", id, s_p[id].name, manual ? "by hand" : "auto");
     }
-    unlock();
+    switch_unlock();
     finish_switch(changed);
     return ESP_OK;
 }
