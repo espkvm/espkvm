@@ -17,6 +17,13 @@
 
 size_t settings_count(void);
 /**
+ * Hold off settings saves. Anything that changes which profile is active, or a
+ * profile's values in effect, takes this before the profiles' own lock and
+ * lets go of it before telling the subscribers.
+ */
+void settings_apply_lock(void);
+void settings_apply_unlock(void);
+/**
  * Put a profile's own values (a JSON object, NULL for none) over the stored
  * ones. Keys that are unknown, not KVM_SF_PROFILE or out of range are skipped.
  * @param changed  settings_count() entries: which values in effect moved

@@ -4,6 +4,16 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.97.1] - 2026-12-07
+
+### Fixed
+
+- Media from a URL: a save that changed both the URL and the CD-ROM switch opened the image twice and left the first connection open until a restart. A new URL picked while the old one was still opening could leave a connection open the same way. Each pick now opens its image once.
+- A settings save made while the device switched profiles could be checked against one profile and written to the other, or split across both. A save and a profile switch now take turns.
+- A save that turns on both WireGuard and Tailscale is refused, since they share one tunnel stack. Turning one on still turns the other off.
+- Resetting the settings in relative pointer mode left the relative mouse on the target until a restart.
+- The USB network's help says which driver to pick when Windows has none for the card: Microsoft's "UsbNcm Host Device".
+
 ## [0.97.0] - 2026-12-07
 
 ### Added

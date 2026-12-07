@@ -46,6 +46,11 @@ jobs:
       - run: components/kvm_runbook/test/run.sh
       # The cron parser and matcher.
       - run: components/kvm_sched/test/run.sh
+      # Which VPN worker a settings change wakes first.
+      - run: components/kvm_net/test/run.sh
+      # One-time passwords, release tags, the network guard, and the URL
+      # media task's selections.
+      - run: components/kvm_web/test/run.sh
 
   # The console's own logic: the fake machine the demo runs on, the settings
   # file, the keyboard tables, the text layer. Node runs the TypeScript as it

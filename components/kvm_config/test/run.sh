@@ -16,7 +16,7 @@ cc -std=c11 -Wall -Wextra -O2 -I "$here/../include" \
 
 cjson=${CJSON_DIR:-$here/../../../managed_components/espressif__cjson/cJSON}
 if [ -f "$cjson/cJSON.c" ]; then
-    cc -std=gnu11 -Wall -Wextra -O2 -I "$here/stub" -I "$here/.." -I "$here/../include" \
+    cc -std=gnu11 -pthread -Wall -Wextra -O2 -I "$here/stub" -I "$here/.." -I "$here/../include" \
        -I "$here/../../kvm_board/include" -I "$cjson" \
        "$here/test_profiles.c" "$here/fake_nvs.c" "$here/../kvm_settings.c" \
        "$here/../kvm_settings_table.c" "$here/../kvm_profiles.c" "$here/../profile_match.c" \
