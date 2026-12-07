@@ -4,6 +4,10 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Media from a URL: a save that changed both the URL and the CD-ROM switch opened the image twice and left the first connection open until a restart. A new URL picked while the old one was still opening could leave a connection open the same way. Each pick now opens its image once.
+
 ## [0.97.0] - 2026-12-07
 
 ### Added

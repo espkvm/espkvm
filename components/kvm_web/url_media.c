@@ -22,6 +22,7 @@
 #include "kvm_url_media.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +78,7 @@ typedef enum { CMD_SELECT, CMD_READ, CMD_WAKE } cmd_kind_t;
 
 typedef struct {
     cmd_kind_t kind;
+    uint32_t gen;      /* CMD_SELECT: the selection it was sent for */
     uint64_t off;
     void *buf;
     uint32_t len;
@@ -85,6 +87,9 @@ typedef struct {
 } cmd_t;
 
 static SemaphoreHandle_t s_mu;
+/* One select at a time, from its new selection through its eject and its
+ * command; it also starts the task. The task never takes it. */
+static _Atomic(SemaphoreHandle_t) s_select_mu;
 static QueueHandle_t s_queue;
 /* What is wanted, under s_mu. gen moves on with every select. */
 static char s_url[URL_MAX];
@@ -420,11 +425,19 @@ static void task(void *arg)
             if (cmd.kind == CMD_READ) {
                 serve_read(&cmd);
             } else if (cmd.kind == CMD_SELECT) {
+                /* Only the newest selection's command takes it up: that one
+                 * comes after its select's eject, and comes once. The command
+                 * of a selection already replaced is skipped. */
                 xSemaphoreTake(s_mu, portMAX_DELAY);
-                want_gen = s_url[0] ? s_gen : 0;
+                const bool newest = cmd.gen == s_gen;
+                if (newest) {
+                    want_gen = s_url[0] ? s_gen : 0;
+                }
                 xSemaphoreGive(s_mu);
-                retry_at = xTaskGetTickCount();
-                fails = 0;
+                if (newest) {
+                    retry_at = xTaskGetTickCount();
+                    fails = 0;
+                }
             }
         }
         if (s_live && s_live->closed) {
@@ -441,9 +454,16 @@ static void task(void *arg)
             continue;
         }
 
-        /* Open the wanted URL. */
+        /* Open the wanted URL, unless it has been replaced since (a retry
+         * comes due between a select and its command): the newer selection's
+         * command follows. */
         char url[URL_MAX];
         xSemaphoreTake(s_mu, portMAX_DELAY);
+        if (want_gen != s_gen) {
+            want_gen = 0;
+            xSemaphoreGive(s_mu);
+            continue;
+        }
         strlcpy(url, s_url, sizeof(url));
         const bool cdrom = s_cdrom;
         xSemaphoreGive(s_mu);
@@ -474,6 +494,8 @@ static void task(void *arg)
         } else if (still) {
             s_state = "error";
             strlcpy(s_message, why, sizeof(s_message));
+        } else {
+            want_gen = 0; /* replaced: the newer selection's command follows */
         }
         xSemaphoreGive(s_mu);
         if (c) { /* refused, or opened for a selection that has moved on */
@@ -492,14 +514,39 @@ static void task(void *arg)
 
 /* ---- the API ------------------------------------------------------------ */
 
+/* The select lock, made by the first select. Two first selects may each make
+ * one: the one published first is the lock, the other is thrown away. */
+static SemaphoreHandle_t select_lock(void)
+{
+    SemaphoreHandle_t m = atomic_load(&s_select_mu);
+    if (m) {
+        return m;
+    }
+    SemaphoreHandle_t made = xSemaphoreCreateMutex();
+    if (!made) {
+        return NULL;
+    }
+    if (!atomic_compare_exchange_strong(&s_select_mu, &m, made)) {
+        vSemaphoreDelete(made);
+        return m;
+    }
+    return made;
+}
+
+/* Under the select lock. */
 static bool start(void)
 {
     if (s_queue) {
         return true;
     }
-    s_mu = xSemaphoreCreateMutex();
+    if (!s_mu) {
+        s_mu = xSemaphoreCreateMutex();
+    }
     QueueHandle_t q = xQueueCreate(4, sizeof(cmd_t));
     if (!s_mu || !q) {
+        if (q) {
+            vQueueDelete(q);
+        }
         return false;
     }
     s_queue = q;
@@ -517,14 +564,28 @@ void kvm_url_media_select(const char *url, bool cdrom)
     if (!url) {
         url = "";
     }
-    if (!s_queue && !url[0]) {
+    if (!url[0] && !atomic_load(&s_select_mu)) {
         return; /* never used */
     }
-    if (!start()) {
+    SemaphoreHandle_t lock = select_lock();
+    if (!lock) {
         ESP_LOGE(TAG, "no memory for the URL media task");
         return;
     }
-    kvm_media_eject_ops(&s_ops);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (!s_queue && !url[0]) {
+        xSemaphoreGive(lock);
+        return; /* never used */
+    }
+    if (!start()) {
+        xSemaphoreGive(lock);
+        ESP_LOGE(TAG, "no memory for the URL media task");
+        return;
+    }
+    /* The selection moves on before the eject: an open of the old one still
+     * running is then not inserted after it, and the task takes the new one up
+     * only from this command, sent once the eject is done. Another select
+     * waits, so its eject cannot take out this one's image. */
     xSemaphoreTake(s_mu, portMAX_DELAY);
     strlcpy(s_url, url, sizeof(s_url));
     s_cdrom = cdrom;
@@ -532,12 +593,15 @@ void kvm_url_media_select(const char *url, bool cdrom)
     if (s_gen == 0) {
         s_gen = 1;
     }
+    const uint32_t gen = s_gen;
     s_state = url[0] ? "connecting" : "off";
     s_message[0] = '\0';
     s_size = 0;
     xSemaphoreGive(s_mu);
-    const cmd_t cmd = {.kind = CMD_SELECT};
+    kvm_media_eject_ops(&s_ops);
+    const cmd_t cmd = {.kind = CMD_SELECT, .gen = gen};
     xQueueSend(s_queue, &cmd, portMAX_DELAY);
+    xSemaphoreGive(lock);
     if (url[0]) {
         char name[64];
         name_from_url(url, name, sizeof(name));
