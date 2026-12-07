@@ -2443,15 +2443,23 @@ static bool parse_usb_id(const char *s, uint16_t *out)
 static void on_setting(const char *key, void *user)
 {
     (void)user;
-    if (!key || strcmp(key, "mouse_mode") != 0 || s_kbd_only || s_pad == PAD_ALONE) {
+    /* "*" is a reset to defaults, which restarts nothing by itself. */
+    if (!key || (strcmp(key, "mouse_mode") != 0 && strcmp(key, "*") != 0) || s_kbd_only ||
+        s_pad == PAD_ALONE) {
         return;
     }
-    const bool rel = kvm_setting_int("mouse_mode") == 1;
     SemaphoreHandle_t mutex = atomic_load(&s_reconnect_mutex);
-    if (!mutex || atomic_load(&s_rel_mode) == rel) {
+    if (!mutex) {
         return;
     }
     xSemaphoreTake(mutex, portMAX_DELAY);
+    /* Read under the mutex: a save and a profile switch can both get here, and
+     * the later one must not leave the older mode. */
+    const bool rel = kvm_setting_int("mouse_mode") == 1;
+    if (atomic_load(&s_rel_mode) == rel) {
+        xSemaphoreGive(mutex);
+        return;
+    }
     if (s_usb_driver_installed && s_reconnect_timer) {
         reattach_locked(USB_REATTACH_LONG_MS); /* off the bus before the descriptor changes */
     }
