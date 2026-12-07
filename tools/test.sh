@@ -17,10 +17,18 @@
 #   tools/test.sh web        just the console
 #
 set -e
+unset CDPATH
 here=$(cd "$(dirname "$0")/.." && pwd)
 what=${1:-all}
 
 if [ "$what" = all ] || [ "$what" = host ]; then
+    # The settings store and the network snapshot tests need cJSON. A firmware
+    # build brings it; without one, tools/fetch-cjson.sh puts the firmware's copy
+    # in .cjson, and the check here refuses a .cjson that no longer holds it.
+    if [ -z "${CJSON_DIR+set}" ] && { [ -e "$here/.cjson" ] || [ -L "$here/.cjson" ]; }; then
+        CJSON_DIR=$("$here/tools/fetch-cjson.sh" "$here/.cjson")
+        export CJSON_DIR
+    fi
     echo "== reading a screen as text =="
     sh "$here/components/kvm_screentext/test/run.sh"
     echo

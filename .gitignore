@@ -43,6 +43,9 @@ sdkconfig
 **/components/.idf/
 # For modern ESP-IDF component manager
 managed_components/
+# cJSON for the host tests, from tools/fetch-cjson.sh
+/.cjson/
+/.cjson-fetch.*/
 # If ESP-IDF tools are installed/referenced locally to the project
 .espressif/
 

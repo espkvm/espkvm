@@ -35,12 +35,19 @@ jobs:
   # sitting in its BIOS. Both are the kind of thing that breaks quietly.
   screentext:
     runs-on: ubuntu-latest
+    # The settings store parses with cJSON, which a firmware build fetches as an
+    # ESP-IDF component and this job never builds. Set here, a test that needs
+    # it fails rather than skips when it is missing.
+    env:
+      CJSON_DIR: .cjson
     steps:
       - uses: actions/checkout@v7
+      - run: tools/fetch-cjson.sh .cjson
       - run: components/kvm_screentext/test/run.sh
       - run: components/video_pipeline/test/run.sh
       # Two settings on one pin. This one guards what arrives from outside -
-      # a board overlay naming a GPIO something else already holds.
+      # a board overlay naming a GPIO something else already holds. The same
+      # script runs the settings store and the profiles over a fake NVS.
       - run: components/kvm_config/test/run.sh
       # The runbook parser: every verb and every refusal, on a host.
       - run: components/kvm_runbook/test/run.sh
@@ -48,8 +55,8 @@ jobs:
       - run: components/kvm_sched/test/run.sh
       # Which VPN worker a settings change wakes first.
       - run: components/kvm_net/test/run.sh
-      # One-time passwords, release tags, the network guard, and the URL
-      # media task's selections.
+      # One-time passwords, release tags, the network guard over the real
+      # settings store, and the URL media task's selections.
       - run: components/kvm_web/test/run.sh
 
   # The console's own logic: the fake machine the demo runs on, the settings
