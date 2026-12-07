@@ -48,6 +48,7 @@
 #include "kvm_storage.h"
 #include "kvm_ts.h"
 #include "kvm_tls.h"
+#include "kvm_vpn_wake.h"
 #include "kvm_wg.h"
 #if CONFIG_KVM_ENABLE_WEBRTC
 #include "kvm_webrtc.h"
@@ -156,19 +157,9 @@ static void on_setting_changed(const char *key, void *user)
     if (strncmp(key, "mqtt_", 5) == 0 || strcmp(key, "*") == 0) {
         kvm_mqtt_apply();
     }
-    /* WireGuard and Tailscale share one WireGuard stack, so only one may be
-     * active at a time; turning one on turns the other off. */
-    if (strcmp(key, "wg_enable") == 0 && kvm_setting_bool("wg_enable")) {
-        kvm_setting_set_int("ts_enable", 0);
-    } else if (strcmp(key, "ts_enable") == 0 && kvm_setting_bool("ts_enable")) {
-        kvm_setting_set_int("wg_enable", 0);
-    }
-    if (strncmp(key, "wg_", 3) == 0 || strcmp(key, "*") == 0) {
-        kvm_wg_apply();
-    }
-    if (strncmp(key, "ts_", 3) == 0 || strcmp(key, "*") == 0) {
-        kvm_ts_apply();
-    }
+    /* WireGuard and Tailscale share one WireGuard stack: the settings store
+     * keeps only one of them on, and the one that is off is woken first. */
+    kvm_vpn_wake(key, kvm_setting_bool("wg_enable"), kvm_wg_apply, kvm_ts_apply);
     /* ATX or WoL availability changing alters which Home Assistant entities
      * should exist; refresh discovery (kvm_atx_apply above already ran, so the
      * capability is current by now). */

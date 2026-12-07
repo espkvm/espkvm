@@ -46,6 +46,8 @@ jobs:
       - run: components/kvm_runbook/test/run.sh
       # The cron parser and matcher.
       - run: components/kvm_sched/test/run.sh
+      # Which VPN worker a settings change wakes first.
+      - run: components/kvm_net/test/run.sh
       # One-time passwords, release tags, the network guard, and the URL
       # media task's selections.
       - run: components/kvm_web/test/run.sh
