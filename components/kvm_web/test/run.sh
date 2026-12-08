@@ -18,8 +18,19 @@ cc -std=gnu11 -pthread -Wall -Wextra -O2 -I "$here/url_stub" -I "$here/.." -I "$
 "$out/test_url_media"
 
 cfg=$here/../../kvm_config
-cjson=${CJSON_DIR:-$here/../../../managed_components/espressif__cjson/cJSON}
-if [ -f "$cjson/cJSON.c" ]; then
+# Set means meant: a job that names a cJSON must not skip these quietly, nor
+# compile any other cJSON than the one the firmware ships.
+if [ -n "${CJSON_DIR+set}" ]; then
+    cjson=$CJSON_DIR
+    if [ -z "$cjson" ] || ! "$here/../../../tools/fetch-cjson.sh" --check "$cjson" >/dev/null; then
+        echo "net_snap: CJSON_DIR='$cjson' is not the firmware's cJSON (tools/fetch-cjson.sh fetches it; unset CJSON_DIR to use a firmware build's)" >&2
+        rm -rf "$out"
+        exit 1
+    fi
+else
+    cjson=$here/../../../managed_components/espressif__cjson/cJSON
+fi
+if [ -f "$cjson/cJSON.c" ] && [ -f "$cjson/cJSON.h" ]; then
     cc -std=gnu11 -Wall -Wextra -O2 -I "$cfg/test/stub" -I "$here/.." -I "$cfg" \
        -I "$cfg/include" -I "$here/../../kvm_board/include" -I "$cjson" \
        "$here/test_net_snap.c" "$here/../net_snap.c" "$cfg/test/fake_nvs.c" "$cfg/kvm_settings.c" \
