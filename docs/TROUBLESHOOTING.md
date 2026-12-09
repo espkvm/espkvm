@@ -39,7 +39,7 @@ picture arrives but the source refuses a mode, try a capped **EDID profile** in
 Settings -> Video.
 
 While a source is powered and sending nothing, the device offers it a fresh
-hotplug by itself - ten seconds in, then twenty, then forty. That is all one end
+hotplug by itself - 10 seconds in, then 20, then 40. That is all one end
 of a cable can do, and some machines never look at the connection again once
 they have started: an Orange Pi 4 Pro reported here would not come back after a
 re-plug into this device, and would not come back for a television either.

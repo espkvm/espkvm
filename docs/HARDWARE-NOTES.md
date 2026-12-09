@@ -522,7 +522,7 @@ Each of these cost real time. They are recorded so they are not rediscovered.
 - **`esp_http_server` does not close the socket when a close callback is
   registered.** Inherited code registered one to track the websocket session
   and never called `close()`, so every connection leaked a descriptor and the
-  device died after about twenty page loads - pingable, no web interface,
+  device died after about 20 page loads - pingable, no web interface,
   until power cycled.
 - **EDID must not advertise more than ~81 Mpixel/s.** Two MIPI lanes at
   972 Mbit/s carrying RGB888 cannot deliver more, and an over-advertised mode

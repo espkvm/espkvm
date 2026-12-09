@@ -329,6 +329,7 @@ docs/             what the hardware actually does
 - [log8.kr](https://log8.kr/library/esp32-ip-kvm-out-of-band-recovery-2026/) - *ESP32 IP-KVM 홈랩 원격 복구 설계* (in Korean; a recovery-and-security checklist built around the device rather than a review of it)
 - [BearBlogtech](https://bearblogtech.ca/espkvm.html) - *ESPKVM an Open Source Kvm with IP and an ESp32* (a build log written after the author's own datacentre KVM died)
 - [Wiki4What](https://blog.wiki4what.com/e7u9umv0nmm/) - *ESP-KVM: Give Your AI a Spare Keyboard* (a field guide to letting an AI agent watch a spare computer through the device on an M5Stack Unit PoE-P4, and what to keep it from doing; also [on video](https://www.youtube.com/watch?v=E7U9UMV0NmM))
+- [MCU Atlas](https://mcuatlas.com/projects/espkvm/) - *ESPKVM: an open-source IP-KVM on the ESP32-P4* (a project directory entry with a parts list and an editor's read for newcomers)
 
 Also on video in [5 Minutos de Miercoles #22](https://youtu.be/nw-8a1GmJLE?t=342)
 (Spanish, with dubbed tracks), and the origin story on

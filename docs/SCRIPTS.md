@@ -114,7 +114,7 @@ timetable. A schedule is a five-field cron line and an action:
     minute hour day-of-month month weekday
 
 Each field is `*`, a number, a range `a-b`, a step `*/n`, or a comma list.
-`0 7 * * 1-5` is 07:00 on weekdays; `*/15 * * * *` is every fifteen minutes;
+`0 7 * * 1-5` is 07:00 on weekdays; `*/15 * * * *` is every 15 minutes;
 `0 2 1 * *` is 02:00 on the first of the month. When both day-of-month and
 weekday are set, either one matching fires it.
 

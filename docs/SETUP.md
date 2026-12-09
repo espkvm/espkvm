@@ -86,7 +86,7 @@ on someone else's machine, offered to whoever finds it.
 ## No cable: the setup hotspot
 
 If there is no cable at hand and the board carries a WiFi co-processor, a new
-device puts out a hotspot of its own instead. It waits twenty seconds for the
+device puts out a hotspot of its own instead. It waits 20 seconds for the
 network port, and if nothing turns up it opens **ESP-KVM-xxxx** with no
 password - join it and the console is at `http://192.168.4.1/`. A board with no
 network port at all (the ESP32-P4-WIFI6, the FireBeetle 2) opens it straight
