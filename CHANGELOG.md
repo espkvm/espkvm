@@ -4,6 +4,12 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.98.0] - 2026-12-10
+
+### Added
+
+- The device is an MCP server itself, at `/mcp`, so an AI agent such as Claude Code uses it with nothing to install: it reads the screen as text or a picture (all of it, or one area at full resolution for small text), waits for words on it, and, if allowed, types, clicks and presses the power button. It takes an agent token, made in Settings > Security, that reaches `/mcp` and nothing else. Reading comes with it, and typing and power are each ticked when it is made. It works only while the agent API is on. The console shows the command that adds the device to Claude Code.
+
 ## [0.97.1] - 2026-12-07
 
 ### Fixed

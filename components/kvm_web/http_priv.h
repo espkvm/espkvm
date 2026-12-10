@@ -34,6 +34,12 @@ esp_err_t api_capabilities_get(httpd_req_t *req);
 esp_err_t api_settings_schema_get(httpd_req_t *req);
 esp_err_t api_pins_get(httpd_req_t *req);
 esp_err_t api_token_post(httpd_req_t *req);
+/* mcp_api.c: MCP for agents, and the agent token it takes. */
+esp_err_t api_mcp_post(httpd_req_t *req);
+esp_err_t api_mcp_other(httpd_req_t *req);
+esp_err_t api_agent_token_get(httpd_req_t *req);
+esp_err_t api_agent_token_post(httpd_req_t *req);
+esp_err_t api_agent_token_delete(httpd_req_t *req);
 esp_err_t api_token_delete(httpd_req_t *req);
 esp_err_t api_settings_get(httpd_req_t *req);
 esp_err_t api_settings_put(httpd_req_t *req);

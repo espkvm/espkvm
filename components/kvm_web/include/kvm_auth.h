@@ -132,6 +132,26 @@ bool kvm_auth_token_exists(void);
  */
 bool kvm_auth_token_ok(httpd_req_t *req);
 
+/*
+ * The agent token: what an MCP client (Claude Code, Claude Desktop, any agent)
+ * sends to /mcp instead of signing in. It reaches /mcp and nothing else, and
+ * only while the agent API is on. Reading the screen comes with it; typing and
+ * power are each granted when it is made. One at a time: making a new one
+ * replaces the old. Only its SHA-256 is stored, and it is shown once.
+ */
+#define KVM_AUTH_AGENT_TOKEN_CHARS 64
+#define KVM_AGENT_SCOPE_INPUT 0x01 /**< keyboard, pointer, profiles */
+#define KVM_AGENT_SCOPE_POWER 0x02 /**< power button, reset, Wake-on-LAN */
+#define KVM_AGENT_SCOPES (KVM_AGENT_SCOPE_INPUT | KVM_AGENT_SCOPE_POWER)
+
+/** Make one with @p scopes (KVM_AGENT_SCOPE_*), replacing any before it. */
+esp_err_t kvm_auth_agent_token_create(uint8_t scopes, char *out, size_t out_len);
+esp_err_t kvm_auth_agent_token_revoke(void);
+/** Whether one exists, and what it may do. Never says what it is. */
+bool kvm_auth_agent_token_info(uint8_t *scopes);
+/** Whether this request carries it as `Authorization: Bearer`, and its scopes. */
+bool kvm_auth_agent_token_ok(httpd_req_t *req, uint8_t *scopes);
+
 bool kvm_auth_origin_ok(httpd_req_t *req);
 
 bool kvm_auth_check(httpd_req_t *req);

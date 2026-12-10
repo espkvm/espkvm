@@ -45,6 +45,9 @@
 /* SHA-256 of the viewing token, if one has been made. The token itself is never
    stored: it is shown once, and what is kept only proves a guess wrong. */
 #define NVS_KEY_TOKEN "camtok"
+/* The agent token (MCP): SHA-256 of it, then one byte of what it may do. Same
+   namespace, so the reset button forgets it with the password. */
+#define NVS_KEY_AGENT "agenttok"
 /* Two-factor: the TOTP secret, the last time step used (so a code works once,
    even across a restart), and SHA-256 of each unused recovery code. All in the
    same namespace as the password, so the reset button clears them too. */
@@ -991,6 +994,104 @@ bool kvm_auth_token_ok(httpd_req_t *req)
         return false;
     }
     return equal_ct(got, want, sizeof(want));
+}
+
+/* ---- the agent token ------------------------------------------------------ */
+
+#define TOKEN_AGENT_BYTES 32 /* 256 bits: this one can type on the target */
+
+esp_err_t kvm_auth_agent_token_create(uint8_t scopes, char *out, size_t out_len)
+{
+    if (!out || out_len < KVM_AUTH_AGENT_TOKEN_CHARS + 1) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t raw[TOKEN_AGENT_BYTES];
+    esp_fill_random(raw, sizeof(raw));
+    for (size_t i = 0; i < sizeof(raw); i++) {
+        snprintf(&out[i * 2], 3, "%02x", raw[i]);
+    }
+    uint8_t blob[33];
+    esp_err_t err = sha256((const uint8_t *)out, KVM_AUTH_AGENT_TOKEN_CHARS, NULL, 0, blob);
+    if (err != ESP_OK) {
+        return err;
+    }
+    blob[32] = scopes & KVM_AGENT_SCOPES;
+    nvs_handle_t nvs;
+    err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_blob(nvs, NVS_KEY_AGENT, blob, sizeof(blob));
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return err;
+}
+
+esp_err_t kvm_auth_agent_token_revoke(void)
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_erase_key(nvs, NVS_KEY_AGENT);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return err;
+}
+
+static bool agent_blob(uint8_t out[33])
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return false;
+    }
+    size_t len = 33;
+    const esp_err_t err = nvs_get_blob(nvs, NVS_KEY_AGENT, out, &len);
+    nvs_close(nvs);
+    return err == ESP_OK && len == 33;
+}
+
+bool kvm_auth_agent_token_info(uint8_t *scopes)
+{
+    uint8_t blob[33];
+    if (!agent_blob(blob)) {
+        return false;
+    }
+    if (scopes) {
+        *scopes = blob[32];
+    }
+    return true;
+}
+
+bool kvm_auth_agent_token_ok(httpd_req_t *req, uint8_t *scopes)
+{
+    uint8_t blob[33];
+    if (!agent_blob(blob)) {
+        return false;
+    }
+    /* The header only: a URL with it in would end up in logs and histories. */
+    char hdr[96];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) != ESP_OK ||
+        strncasecmp(hdr, "Bearer ", 7) != 0 || strlen(hdr + 7) != KVM_AUTH_AGENT_TOKEN_CHARS) {
+        return false;
+    }
+    uint8_t got[32];
+    if (sha256((const uint8_t *)hdr + 7, KVM_AUTH_AGENT_TOKEN_CHARS, NULL, 0, got) != ESP_OK ||
+        !equal_ct(got, blob, 32)) {
+        return false;
+    }
+    if (scopes) {
+        *scopes = blob[32];
+    }
+    return true;
 }
 
 bool kvm_auth_origin_ok(httpd_req_t *req)

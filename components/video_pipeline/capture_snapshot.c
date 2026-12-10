@@ -17,6 +17,7 @@
 #include "capture_pixfmt.h"
 #include "capture_priv.h"
 #include "driver/jpeg_encode.h"
+#include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -35,6 +36,8 @@ static bool s_wanted;  /* a caller is waiting for the next frame */
 static uint8_t *s_jpeg; /* the answer, owned by the caller once taken */
 static size_t s_jpeg_len;
 static esp_err_t s_err;
+/* A part of the screen asked for, in pixels; s_rw 0 is all of it. */
+static uint32_t s_rx, s_ry, s_rw, s_rh;
 
 /*
  * The VNC viewer's frames. Two output buffers: the client sends one while the
@@ -64,18 +67,74 @@ static int s_vnc_idx;
 static bool s_vnc_running;
 #endif
 
+/*
+ * Copy the part of the frame asked for into a buffer of its own, for the JPEG
+ * engine, which reads a picture as one block. The edges go to 16 pixels, what
+ * the engine's blocks take. Returns NULL for the whole frame.
+ */
+static uint8_t *crop(capture_ctx_t *c, const uint8_t *src, uint32_t *w, uint32_t *h, size_t *bytes)
+{
+    portENTER_CRITICAL(&s_mu);
+    uint32_t x = s_rx, y = s_ry, rw = s_rw, rh = s_rh;
+    portEXIT_CRITICAL(&s_mu);
+    if (rw == 0 || x >= c->hres || y >= c->vres) {
+        return NULL;
+    }
+    /* Out to 16 on every side, so all of what was asked for stays in. */
+    rw += x & 15u;
+    rh += y & 15u;
+    x &= ~15u;
+    y &= ~15u;
+    rw = (rw + 15u) & ~15u;
+    rh = (rh + 15u) & ~15u;
+    if (x + rw > c->hres) {
+        rw = (c->hres - x) & ~15u;
+    }
+    if (y + rh > c->vres) {
+        rh = (c->vres - y) & ~15u;
+    }
+    if (rw < 16u || rh < 16u || (rw == c->hres && rh == c->vres)) {
+        return NULL;
+    }
+    const size_t bpp = capture_pixfmt_bytes();
+    const size_t row = (size_t)rw * bpp;
+    jpeg_encode_memory_alloc_cfg_t mcfg = {.buffer_direction = JPEG_ENC_ALLOC_INPUT_BUFFER};
+    size_t cap = 0;
+    uint8_t *buf = jpeg_alloc_encoder_mem(row * rh, &mcfg, &cap);
+    if (!buf) {
+        return NULL;
+    }
+    const size_t stride = (size_t)c->hres * bpp;
+    for (uint32_t r = 0; r < rh; r++) {
+        memcpy(buf + r * row, src + (size_t)(y + r) * stride + (size_t)x * bpp, row);
+    }
+    /* The engine reads it by DMA, past the cache. */
+    (void)esp_cache_msync(buf, cap, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    *w = rw;
+    *h = rh;
+    *bytes = row * rh;
+    return buf;
+}
+
 static esp_err_t encode(capture_ctx_t *c, const void *src, uint8_t **out, size_t *out_len)
 {
+    uint32_t w = c->hres, h = c->vres;
+    size_t bytes = c->frame_bytes;
+    uint8_t *part = crop(c, src, &w, &h, &bytes);
+    if (part) {
+        src = part;
+    }
     jpeg_encode_engine_cfg_t ecfg = {.intr_priority = 0, .timeout_ms = 500};
     jpeg_encoder_handle_t enc = NULL;
     esp_err_t err = jpeg_new_encoder_engine(&ecfg, &enc);
     if (err != ESP_OK) {
+        free(part);
         return err;
     }
     /* The worst case first. A pre-3.0 board running H.264 has under 3 MB of
      * PSRAM left, so smaller buffers are tried after it: a 1080p screen at this
      * quality is rarely over half a megabyte. */
-    const size_t worst = (size_t)c->hres * (size_t)c->vres + 512u * 1024u;
+    const size_t worst = (size_t)w * (size_t)h + 512u * 1024u;
     const size_t tries[] = {worst, 1024u * 1024u, 640u * 1024u, 384u * 1024u};
     jpeg_encode_memory_alloc_cfg_t mcfg = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
     size_t cap = 0;
@@ -90,22 +149,23 @@ static esp_err_t encode(capture_ctx_t *c, const void *src, uint8_t **out, size_t
     }
     if (!buf) {
         jpeg_del_encoder_engine(enc);
+        free(part);
         return ESP_ERR_NO_MEM;
     }
     const jpeg_encode_cfg_t cfg = {
-        .width = c->hres,
-        .height = c->vres,
+        .width = w,
+        .height = h,
         .src_type = (jpeg_enc_input_format_t)capture_pixfmt()->jpeg_src,
         .sub_sample = (jpeg_down_sampling_type_t)capture_pixfmt()->jpeg_subsample,
         .image_quality = SNAPSHOT_QUALITY,
     };
     uint32_t len = 0;
-    err = jpeg_encoder_process(enc, &cfg, src, (uint32_t)c->frame_bytes, buf, (uint32_t)cap, &len);
+    err = jpeg_encoder_process(enc, &cfg, src, (uint32_t)bytes, buf, (uint32_t)cap, &len);
     if (err != ESP_OK && cap < worst) {
         /* A busy picture overflowed the small buffer: fewer bytes, lower quality. */
         jpeg_encode_cfg_t low = cfg;
         low.image_quality = SNAPSHOT_QUALITY_LOW;
-        err = jpeg_encoder_process(enc, &low, src, (uint32_t)c->frame_bytes, buf, (uint32_t)cap, &len);
+        err = jpeg_encoder_process(enc, &low, src, (uint32_t)bytes, buf, (uint32_t)cap, &len);
     }
     if (err == ESP_OK) {
         /* Copied out at its real size: the engine's buffer is sized for the worst
@@ -120,6 +180,7 @@ static esp_err_t encode(capture_ctx_t *c, const void *src, uint8_t **out, size_t
         *out_len = len;
     }
     free(buf);
+    free(part);
     jpeg_del_encoder_engine(enc);
     return err;
 }
@@ -488,6 +549,12 @@ static esp_err_t copy_published(uint8_t **out, size_t *out_len, uint32_t timeout
 
 esp_err_t capture_snapshot_jpeg(uint8_t **out, size_t *out_len, uint32_t timeout_ms)
 {
+    return capture_snapshot_jpeg_region(0, 0, 0, 0, out, out_len, timeout_ms);
+}
+
+esp_err_t capture_snapshot_jpeg_region(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t **out,
+                                       size_t *out_len, uint32_t timeout_ms)
+{
     if (!out || !out_len) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -501,7 +568,9 @@ esp_err_t capture_snapshot_jpeg(uint8_t **out, size_t *out_len, uint32_t timeout
     if (!vs.signal) {
         return ESP_ERR_NOT_FOUND;
     }
-    if (video_frame_payload() == VIDEO_PAYLOAD_JPEG) {
+    /* The whole screen on MJPEG is the frame already published. A part of
+     * it is cut from the next captured frame instead, on either codec. */
+    if (w == 0 && video_frame_payload() == VIDEO_PAYLOAD_JPEG) {
         return copy_published(out, out_len, timeout_ms);
     }
 
@@ -524,6 +593,10 @@ esp_err_t capture_snapshot_jpeg(uint8_t **out, size_t *out_len, uint32_t timeout
         return ESP_ERR_NOT_SUPPORTED;
     }
     s_wanted = true;
+    s_rx = x;
+    s_ry = y;
+    s_rw = w;
+    s_rh = h;
     portEXIT_CRITICAL(&s_mu);
     /* The capture loop only reaches a frame while somebody is watching. */
     video_frame_viewer_enter();

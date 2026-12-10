@@ -8,6 +8,8 @@ idf_component_register(
         "storage_api.c"
         "card_writer.c"
         "hid_api.c"
+        "mcp_api.c"
+        "mcp_rpc.c"
         "automation_api.c"
         "ws_server.c"
         "tls_api.c"

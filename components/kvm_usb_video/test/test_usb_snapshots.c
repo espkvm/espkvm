@@ -74,6 +74,11 @@ static esp_err_t copy_published(uint8_t **out, size_t *len, uint32_t ms)
 }
 
 /* Compile the production snapshot entry points and source-change callback. */
+/* The area a request asks for (capture_snapshot_jpeg_region), and its
+ * prototype: the whole-screen call above it in the file uses it. */
+static uint32_t s_rx, s_ry, s_rw, s_rh;
+esp_err_t capture_snapshot_jpeg_region(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t **out,
+                                       size_t *out_len, uint32_t timeout_ms);
 #include "usb_snapshot_handlers.inc"
 
 static void start_usb(void)

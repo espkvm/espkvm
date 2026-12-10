@@ -90,7 +90,7 @@ tmp=$(mktemp -d "$(dirname -- "$dir")/.cjson-fetch.XXXXXX")
 trap 'rm -rf "$tmp" "$dir/${tmp##*/}"' EXIT
 trap 'exit 1' HUP INT TERM
 for f in cJSON.c cJSON.h; do
-    curl -fsSL --proto '=https' -o "$tmp/$f" "https://raw.githubusercontent.com/DaveGamble/cJSON/$REV/$f"
+    curl -fsSL --retry 3 --retry-delay 2 --proto '=https' -o "$tmp/$f" "https://raw.githubusercontent.com/DaveGamble/cJSON/$REV/$f"
 done
 if ! holds_pinned "$tmp"; then
     echo "cJSON.c and cJSON.h at $REV do not match their pinned SHA-256" >&2

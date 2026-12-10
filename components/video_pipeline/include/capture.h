@@ -148,6 +148,14 @@ esp_err_t capture_reconnect_source(void);
 esp_err_t capture_snapshot_jpeg(uint8_t **out, size_t *out_len, uint32_t timeout_ms);
 
 /**
+ * A part of the screen as a JPEG at full resolution: @p x, @p y, @p w, @p h in
+ * the screen's pixels, rounded out to 16. @p w 0 is the whole screen, as
+ * capture_snapshot_jpeg. Cut from the next captured frame, on either codec.
+ */
+esp_err_t capture_snapshot_jpeg_region(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t **out,
+                                       size_t *out_len, uint32_t timeout_ms);
+
+/**
  * A small RGB565 copy of the screen, for a status display. Scaled by the PPA
  * from the next captured frame, keeping the aspect, to fit @p max_w x @p max_h
  * in steps of 1/16 (the PPA's) - so 1920x1080 into 240x240 is 240x135, and a

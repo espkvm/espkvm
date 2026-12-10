@@ -280,6 +280,55 @@ buffer.
 
 ## Driving it from an AI agent
 
+### MCP on the device: `/mcp`
+
+The device speaks MCP itself, so an agent such as Claude Code connects to it
+with no program in between. It is MCP's Streamable HTTP transport in its
+plain form: each `POST /mcp` carries one JSON-RPC message and gets one JSON
+answer (202 for a notification). `GET /mcp` answers 405: there is no event
+stream.
+
+It needs the agent API on (Settings &rarr; Security), and then one of:
+
+- the **agent token**, as `Authorization: Bearer <token>`. Make it in Settings
+  &rarr; Security &rarr; Agent token, or with `POST /api/v1/auth/agent-token
+  {"input":true,"power":false}`, which answers `{"token":"..."}` once.
+  `GET` says whether one exists and what it may do, `DELETE` revokes it.
+  It reaches `/mcp` and nothing else.
+- a console session cookie, which may do everything.
+
+The tools:
+
+| Tool | Needs |
+|---|---|
+| `read_screen`, `screenshot`, `wait_for_screen_text`, `device_status` | the token |
+| `press_key`, `type_text`, `click`, `move_pointer`, `select_profile` | input |
+| `power` (`click`, `hold`, `reset`, `wake`) | power |
+
+`screenshot` takes an optional area, `x`, `y`, `width` and `height`, each a
+part of the screen from 0 to 1. The area comes at the screen's full
+resolution, rounded out to 16 pixels, so a model can look at the whole screen
+first and then read small text in one corner.
+
+A tool the token may not use is not listed and not run. With Claude Code:
+
+```sh
+claude mcp add --transport http espkvm https://espkvm.tail1234.ts.net/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+The client checks the certificate, so the Tailscale name is the easy address:
+the device has a Let's Encrypt certificate for it (Settings &rarr; Security
+&rarr; Device certificate). On the local network the client has to be given
+the device's CA, `/cert.pem`, first.
+
+A browser that sends `Origin` has to come from the device itself.
+
+### The skill
+
 A skill that teaches an agent the whole API, traps included, is in
-[espkvm/skills](https://github.com/espkvm/skills), and an MCP server with the
-same calls as tools is in [espkvm/mcp](https://github.com/espkvm/mcp).
+[espkvm/skills](https://github.com/espkvm/skills).
+
+The MCP server that ran on your computer, [espkvm/mcp](https://github.com/espkvm/mcp),
+is deprecated: it still works with firmware older than 0.98.0, and gets no new
+tools.

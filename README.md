@@ -261,9 +261,11 @@ console, and, behind a switch in Settings &rarr; Security, the keyboard and
 pointer. The full list, how to sign in, and the WebSocket protocol are in
 [docs/API.md](docs/API.md).
 
-To hand it to an AI agent there is a skill,
-[espkvm/skills](https://github.com/espkvm/skills), and an MCP server,
-[espkvm/mcp](https://github.com/espkvm/mcp).
+To hand it to an AI agent, the device is an MCP server itself, at `/mcp`: make
+an agent token in Settings &rarr; Security and add the device to Claude Code
+with the command shown there ([docs/API.md](docs/API.md#mcp-on-the-device-mcp)).
+There is also a skill, [espkvm/skills](https://github.com/espkvm/skills), for an
+agent that can run `curl` and wants the whole API.
 
 ### Built by other people
 
