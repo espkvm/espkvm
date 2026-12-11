@@ -203,7 +203,7 @@ The usual causes - the USB lead in the wrong port, an untrusted certificate, a
 target that looks for a monitor too early, a reboot to explain - and how to tell
 them apart are in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Still
 stuck: [Discussions](https://github.com/orgs/espkvm/discussions), with the board,
-the capture board and the log from Diagnostics.
+the capture board and the log from Diagnostics. For a bug, **Diagnostics -> Report a problem** fills in the issue.
 
 ## Building from source
 

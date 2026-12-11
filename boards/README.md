@@ -9,9 +9,12 @@ revision.
 
 The release publishes this list for the browser flasher. Each entry has an
 `id` (the build matrix id), a `label`, an `image` (a photo in `docs/`, or none),
-`untested` for a board nobody has run the image on yet, and an optional `note`
+`untested` for a board nobody has run the image on yet, `unmeasured` for one
+that runs but has no frame rate on its page yet, and an optional `note`
 the flasher shows in place of its general text for an untested board (the
 JetKVM Mini's says to back up the flash first).
+
+`untested` and `unmeasured` also go into the board's update manifest as `ask`, and the console then asks its owner for a report. Take the mark off when a report comes in, and the next release stops asking.
 
 ## Waveshare ESP32-P4-ETH (chip rev v1.3, 32 MB flash) - default
 

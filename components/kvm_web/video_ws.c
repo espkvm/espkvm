@@ -377,9 +377,9 @@ static void video_add_client(int fd, bool text)
             s_video_send_avg_us[i] = 0;
             s_text_mode[i] = text;
             s_text_need_full[i] = text;
-            /* The socket stays non-blocking, as esp-tls left it: locked_ssl_send
-             * waits for room without holding the TLS write turn, and the
-             * sender's wait for room drops a viewer that stopped reading. */
+            /* locked_ssl_send waits for room without holding the TLS write
+             * turn, and the sender's wait for room drops a viewer that
+             * stopped reading. */
             if (text) {
                 /* Deliberately not a viewer: the encoder stays idle, which is
                    the whole saving text mode exists for. What the reader does

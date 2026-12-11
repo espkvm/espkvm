@@ -18,7 +18,7 @@
 # talks to as it is - nothing on the C5 is reflashed. Whether this version of
 # the host and that one agree is the first thing to see on a real unit.
 #
-# NOT YET RUN ON THE DEVICE.
+# Run on the device: Wi-Fi, screen, capture.
 
 CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/jetkvm-mini-w/manifest.json"
 
@@ -39,6 +39,9 @@ CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D3=23
 CONFIG_ESP_HOSTED_HOST_RESET_GPIO=9
 CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
 CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n
+# 16 packets in flight on a connection. The C5 drops what does not fit its 32
+# transmit buffers (see wifi.c), and the usual 64 KB window is 45 packets.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=23040
 
 # --- screen -----------------------------------------------------------------
 CONFIG_KVM_DISP_DC_GPIO=14

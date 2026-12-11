@@ -102,8 +102,9 @@ without it the device simply never has one.
 
 Flashing problems - the port not appearing, drivers, permissions - are in
 [FLASHING.md](FLASHING.md). Anything else: the device keeps its own log
-across a restart, and **Diagnostics -> Download the log** is the fastest way to
-show what happened.
+across a restart, and **Diagnostics -> Report a problem** is the fastest way to
+show what happened: it takes private names and addresses out of the log and
+opens a GitHub issue with the form filled in.
 
 ## Still stuck?
 

@@ -9,6 +9,7 @@
 
 #include "cJSON.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
@@ -287,11 +288,21 @@ static void migrate_disp_rotate(nvs_handle_t nvs)
     }
 }
 
+/* JSON trees go to PSRAM. Each node is a small allocation, and the heap keeps
+ * those in internal RAM: the settings schema alone, read every time a console
+ * opens, took all of it for a moment, and lwIP panicked when it could not get a
+ * semaphore just then. */
+static void *json_malloc(size_t n)
+{
+    return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
+}
+
 esp_err_t kvm_settings_init(void)
 {
     if (s_values) {
         return ESP_OK;
     }
+    cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = json_malloc, .free_fn = free});
     s_table = kvm_settings_table(&s_count);
     ESP_RETURN_ON_FALSE(s_table && s_count, ESP_ERR_INVALID_STATE, TAG, "empty settings table");
 

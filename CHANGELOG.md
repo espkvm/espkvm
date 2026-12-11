@@ -4,6 +4,23 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.98.1] - 2026-12-11
+
+### Added
+
+- WiFi band in Settings > Network, on boards whose radio has both: Auto, 2.4 GHz only or 5 GHz only.
+- Report a problem, in Diagnostics and in the Video readout: the console puts the device's figures and log together, shows them, saves them as a file and opens a GitHub issue with the form filled in. Addresses, network and user names are taken out of the log, and nothing is posted until you submit it on GitHub.
+- On a board that nobody has reported on, or that has no measured frame rate yet, the console asks once for a short report.
+
+### Fixed
+
+- Opening the console no longer uses up the device's internal memory. It ran out for a moment while the list of settings was put together, and if the network needed memory just then, the device restarted.
+- One viewer that stopped reading, such as a phone that lost its signal, froze the picture for everybody else and the whole console for up to 20 seconds. Now only that viewer is affected, and it is disconnected after 5 seconds.
+- Some firmware images crashed at about one start in ten, before any of the device's own code ran. After an update, such a crash sent the device back to the old version. The second core now waits until the first one has created the system tasks.
+- JetKVM Mini W: pages and other large transfers over Wi-Fi no longer stall for a second or two. The radio chip drops packets that do not fit its buffers, so the device now gives it more buffers and sends less at once. The console page loads in about 0.5 to 0.9 s instead of 1.6 to 1.9 s.
+- Wi-Fi joins the strongest access point with the chosen name. It used to join the first one the scan met, so where one name covers several access points or both bands, the link could be fast after one restart and barely usable after the next. The log now has a line with the channel, band and signal it joined with.
+- IPv6 over Ethernet: the device missed the router's regular announcements, so on some networks it got no IPv6 address.
+
 ## [0.98.0] - 2026-12-10
 
 ### Added

@@ -101,6 +101,10 @@ static void net_apply(int i)
     strlcpy((char *)wc.sta.password, s_nets[i].pass, sizeof(wc.sta.password));
     /* The weakest acceptable auth, not a requirement: open networks too. */
     wc.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    /* The strongest access point with this name. The default joins the first
+     * one the scan meets, so with several the link differed from boot to boot. */
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     (void)esp_wifi_set_config(WIFI_IF_STA, &wc);
     strlcpy(s_ssid, s_nets[i].ssid, sizeof(s_ssid));
 }
@@ -425,12 +429,46 @@ static void schedule_reconnect(void)
     (void)esp_timer_start_once(s_reconnect_timer, WIFI_RECONNECT_DELAY_US);
 }
 
+/* The band the operator picked. The C5 takes it only once Wi-Fi has started, and
+ * restarts the station for a change, so STA_START comes a second time. True when
+ * that restart is on its way. */
+static bool band_apply(void)
+{
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+    static const wifi_band_mode_t modes[] = {WIFI_BAND_MODE_AUTO, WIFI_BAND_MODE_2G_ONLY,
+                                             WIFI_BAND_MODE_5G_ONLY};
+    const int32_t pick = kvm_setting_int("wifi_band");
+    const wifi_band_mode_t want = modes[pick >= 0 && pick < 3 ? pick : 0];
+    wifi_band_mode_t now;
+    if (esp_wifi_get_band_mode(&now) == ESP_OK && now == want) {
+        return false;
+    }
+    const esp_err_t err = esp_wifi_set_band_mode(want);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "could not set the WiFi band: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     (void)base;
     (void)data;
     if (id == WIFI_EVENT_STA_START) {
+        if (band_apply()) {
+            if (s_net_count) {
+                schedule_reconnect(); /* in case that second start never comes */
+            }
+            return;
+        }
+        if (s_reconnect_timer) {
+            (void)esp_timer_stop(s_reconnect_timer);
+        }
         if (s_net_count) {
             join(); /* nothing to join without an SSID (rescue-hotspot-only) */
         }
@@ -465,6 +503,15 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     wifi_ap_record_t ap;
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
         s_rssi = ap.rssi;
+        /* Which access point and which band: one network name often covers
+         * several, and they can differ a lot. */
+        ESP_LOGI(TAG, "WiFi link: channel %u (%s GHz), %d dBm, 802.11%s%s, access point ..%02x:%02x",
+                 ap.primary, ap.primary > 14 ? "5" : "2.4", ap.rssi,
+                 ap.phy_11ax   ? "ax"
+                 : ap.phy_11ac ? "ac"
+                 : ap.phy_11n  ? "n"
+                               : "a/b/g",
+                 ap.second == WIFI_SECOND_CHAN_NONE ? "" : ", 40 MHz", ap.bssid[4], ap.bssid[5]);
     }
     const char *scheme = kvm_setting_bool("sec_https") ? "https" : "http";
     ESP_LOGI(TAG, "WiFi got IP: " IPSTR " - open %s://" IPSTR "/ or %s://%s.local/%s",
@@ -682,6 +729,15 @@ static esp_err_t coproc_wifi_up(void)
     (void)esp_event_loop_create_default();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+#if CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5
+    /* The C5 takes its transmit buffers from here, and the defaults describe the
+     * P4: SPIRAM_TRY_ALLOCATE_WIFI_LWIP makes them 16 static ones. The C5 throws a
+     * packet away when they are full, so a TCP burst lost its tail and waited 1.5 s
+     * for a retry. 32 dynamic ones are the C5's own default. It only helps together
+     * with a send window that fits them, CONFIG_LWIP_TCP_SND_BUF_DEFAULT. */
+    cfg.tx_buf_type = 1; /* dynamic */
+    cfg.dynamic_tx_buf_num = 32;
+#endif
     esp_err_t err = esp_wifi_init(&cfg);
     if (err != ESP_OK) {
         /* Most likely the C6 co-processor is not answering over SDIO (missing, or

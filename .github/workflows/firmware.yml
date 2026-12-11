@@ -541,12 +541,17 @@ jobs:
             merged="espkvm-${version}-${board}-merged.bin"
             [ -f "out/${bin}" ] && [ -f "out/${merged}" ] || { echo "missing ${bin} or ${merged}"; exit 1; }
 
+            # What the console asks this board's owner about (boards/README.md).
+            ask="$(jq -r --arg id "$(echo "${board}" | sed -E 's/-rev[13]$//')" \
+              '.[] | select(.id == $id) | if .untested then "untested" elif .unmeasured then "fps" else "" end' \
+              boards/boards.json)"
             mkdir -p "site/firmware/${board}"
             cp "out/${bin}" "site/firmware/${board}/"
             cat > "site/firmware/${board}/manifest.json" <<EOF
           {
             "version": "${version}",
             "board": "${board}",
+            "ask": "${ask}",
             "file": "${bin}",
             "size": $(stat -c%s "out/${bin}"),
             "sha256": "$(sha256sum "out/${bin}" | cut -d' ' -f1)",

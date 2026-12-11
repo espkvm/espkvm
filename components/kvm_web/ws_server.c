@@ -118,8 +118,8 @@ static volatile uint8_t s_ws_buttons;
  * So every send goes through ws_send_frame(), which takes the session's write
  * lock (tx_lock) and checks the socket is still listed. http_sess_close_cb
  * takes the same lock to unlist it, which also waits out a send already under
- * way before the teardown continues. locked_ssl_send gives up on a write after
- * 5 s, so that wait is bounded.
+ * way before the teardown continues. locked_ssl_send gives up on a peer that
+ * takes nothing for 5 s, so a stuck one does not hold it for long.
  *
  * The table only has to hold one server's sessions: max_open_sockets is 12
  * plain and 7 with TLS, and the port 80 redirect server has its own config
@@ -232,29 +232,36 @@ typedef struct {
     esp_tls_t *tls;
 } https_transport_head_t;
 
-/* Waits until the socket can take more, or the deadline passes. The sockets
- * can be non-blocking (the /stream one is), and retrying a full one at once
- * kept the task off the CPU's idle task for seconds: a watchdog reset with
- * a slow viewer. */
-static void wait_sendable(int sockfd, bool for_read, int64_t deadline)
+/* How long a peer may take nothing before a write to it is given up. */
+#define SEND_STALL_US 5000000
+
+/* Waits until the socket can take more; false when the deadline passed first.
+ * Retrying a full socket at once kept the task off the CPU's idle task for
+ * seconds: a watchdog reset with a slow viewer. */
+static bool wait_sendable(int sockfd, bool for_read, int64_t deadline)
 {
     const int64_t left = deadline - esp_timer_get_time();
     if (left <= 0) {
-        return;
+        return false;
     }
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(sockfd, &fds);
     struct timeval tv = {.tv_sec = left / 1000000, .tv_usec = left % 1000000};
-    (void)select(sockfd + 1, for_read ? &fds : NULL, for_read ? NULL : &fds, NULL, &tv);
+    return select(sockfd + 1, for_read ? &fds : NULL, for_read ? NULL : &fds, NULL, &tv) != 0;
 }
 
 /*
  * One TLS write encrypts at a time, device-wide. The cipher runs in software
  * and a write encrypts as much as the socket takes. With one video sender a
  * viewer, three viewers plus a handshake kept both cores busy, and the idle
- * task starved: a watchdog reset. A write gives its turn back while it waits
- * for its socket, so a slow viewer does not hold up the others.
+ * task starved: a watchdog reset.
+ *
+ * The sockets are blocking, so a write to a full one waits inside lwIP for up
+ * to send_wait_timeout. Doing that with the turn in hand froze every viewer
+ * and the API for 20 s when one viewer stopped reading. So the wait for room
+ * comes first, without the turn, and then one TLS record goes out: a socket
+ * select() calls writable has half its send buffer free, more than a record.
  */
 static SemaphoreHandle_t s_tls_write_turn;
 /* Set in the video and /stream senders. Only they wait for the turn: one
@@ -275,25 +282,28 @@ static int locked_ssl_send(httpd_handle_t hd, int sockfd, const char *buf, size_
      * out the 400 ms send often. Finish the buffer, or fail and close. */
     /* Unlisted: only the server's own task writes to it, so no lock needed. */
     const int slot = tx_lock(sockfd);
-    const int64_t deadline = esp_timer_get_time() + 5000000; /* 100 KB at 20 KB/s */
+    int64_t deadline = esp_timer_get_time() + SEND_STALL_US;
     size_t done = 0;
     /* A big write from elsewhere (a page, a download) takes its turn too. */
     const bool turn = s_tls_write_turn && (t_stream_sender || buf_len > 16 * 1024);
-    while (done < buf_len && esp_timer_get_time() < deadline) {
+    bool want_read = false;
+    while (done < buf_len && wait_sendable(sockfd, want_read, deadline)) {
+        const size_t left = buf_len - done;
+        const size_t piece = left < CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN ? left : CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN;
         if (turn) {
             (void)xSemaphoreTake(s_tls_write_turn, portMAX_DELAY);
         }
-        const ssize_t ret = esp_tls_conn_write(ctx->tls, buf + done, buf_len - done);
+        const ssize_t ret = esp_tls_conn_write(ctx->tls, buf + done, piece);
         if (turn) {
             xSemaphoreGive(s_tls_write_turn);
         }
+        want_read = ret == ESP_TLS_ERR_SSL_WANT_READ;
         if (ret > 0) {
             done += (size_t)ret;
+            deadline = esp_timer_get_time() + SEND_STALL_US;
             web_io_note(sockfd);
-        } else if (ret != 0 && ret != ESP_TLS_ERR_SSL_WANT_WRITE && ret != ESP_TLS_ERR_SSL_WANT_READ) {
+        } else if (ret != 0 && ret != ESP_TLS_ERR_SSL_WANT_WRITE && !want_read) {
             break;
-        } else {
-            wait_sendable(sockfd, ret == ESP_TLS_ERR_SSL_WANT_READ, deadline);
         }
     }
     tx_unlock(slot);
@@ -360,7 +370,7 @@ static int locked_http_send(httpd_handle_t hd, int sockfd, const char *buf, size
         } else if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             break;
         } else {
-            wait_sendable(sockfd, false, deadline);
+            (void)wait_sendable(sockfd, false, deadline);
         }
     }
     tx_unlock(slot);

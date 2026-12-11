@@ -185,6 +185,10 @@ static const char *const s_haptic_choices[] = {"light", "medium", "strong"};
 static const char *const s_touch_kbd_choices[] = {"console", "phone"};
 static const char *const s_netmode_choices[] = {"ethernet", "wifi", "ap", "auto"};
 static const char *const s_fallback_choices[] = {"keep_trying", "hotspot"};
+#if CONFIG_KVM_WIFI && CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+static const char *const s_wifiband_choices[] = {"auto", "2g", "5g"};
+static const char *const s_wifiband_labels[] = {"Auto", "2.4 GHz only", "5 GHz only"};
+#endif
 
 /* What the console shows for a choice, where the name the API takes would read
    badly. Same length and order as the choices beside them. */
@@ -1504,6 +1508,19 @@ static const kvm_setting_t s_settings[] = {
         .flags = KVM_SF_SECRET | KVM_SF_REBOOT | KVM_SF_SHOW_NE,
         .visible_key = "net_mode", .visible_val = 0,
     },
+#if CONFIG_KVM_WIFI && CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+    {
+        .key = "wifi_band", .section = "network", .group = "WiFi", .type = KVM_VT_ENUM,
+        .title = "WiFi band",
+        .help = "Auto joins the strongest access point on either band. Pick one band if the "
+                "link on the other is slow or drops where the device stands. The log names "
+                "the channel, the band and the signal after each connection.",
+        .min = 0, .max = ENUM_MAX(s_wifiband_choices), .def = 0, .choices = s_wifiband_choices,
+        .requires_cap = KVM_CAP_WIFI, .flags = KVM_SF_REBOOT | KVM_SF_SHOW_NE,
+        .labels = s_wifiband_labels,
+        .visible_key = "net_mode", .visible_val = 0,
+    },
+#endif
     {
         .key = "ap_open", .section = "network", .group = "WiFi", .type = KVM_VT_BOOL,
         .title = "Open hotspot (no password)",

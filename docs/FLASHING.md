@@ -91,13 +91,17 @@ again after that. Option 2 below always works.
 
 ### Install esptool
 
-You need Python 3 and `esptool`:
+You need `esptool` 5 or newer. It runs on Python 3.10 or newer, and Homebrew brings its own:
 
 ```sh
-pip install esptool          # or: pip3 install esptool
+py -m pip install esptool    # Windows
+brew install esptool         # macOS
+pipx install esptool         # Linux
 ```
 
-`esptool` v4 or v5 both work.
+No pipx on Debian or Ubuntu? `sudo apt install pipx`, then `pipx ensurepath` and a new terminal. If Windows does not find `esptool`, run it as `py -m esptool`.
+
+`esptool` v4 does not know `write-flash` and `chip-id`. There the commands are `write_flash` and `chip_id`.
 
 ### Find the serial port
 

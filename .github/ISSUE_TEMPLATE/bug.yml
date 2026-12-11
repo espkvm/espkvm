@@ -5,25 +5,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Four answers turn "it rebooted" into something I can chase. The log is
-        the big one: **Diagnostics -> Download the log** in the console, or
-        `https://<device>/api/v1/system/log`. It survives a restart, so it holds
-        the boot that went wrong.
+        The quick way: **Diagnostics -> Report a problem** in the console opens this form filled in and saves a file with the device log. Drop that file into the last box.
 
-  - type: dropdown
+        By hand: the log is the big one, **Diagnostics -> Download the log** or `https://<device>/api/v1/system/log`. It survives a restart, so it holds the boot that went wrong.
+
+  - type: input
     id: board
     attributes:
       label: Which board
-      options:
-        - Waveshare ESP32-P4-ETH
-        - Espressif ESP32-P4 Function EV
-        - Waveshare ESP32-P4-WIFI6
-        - Waveshare ESP32-P4-WIFI6-POE-ETH
-        - Waveshare ESP32-P4-WIFI6-DEV-KIT
-        - Waveshare ESP32-P4-NANO
-        - Guition ESP32-P4-M3-Dev
-        - M5Stack Unit PoE-P4
-        - Something else (say which below)
+      description: The board's name, or its id from the console.
+      placeholder: "Waveshare ESP32-P4-ETH"
     validations:
       required: true
 
@@ -55,10 +46,17 @@ body:
       required: true
 
   - type: textarea
+    id: report
+    attributes:
+      label: What the device says
+      description: The console fills this in. By hand, leave it empty.
+      render: text
+
+  - type: textarea
     id: log
     attributes:
       label: The device log
       description: >-
-        Paste it or attach the file. It names your network, its addresses and
-        the MAC - have a look before posting if that matters to you.
-      render: text
+        Drop the saved file here, or paste the log. The console's report has
+        addresses, network and user names taken out. A log downloaded by hand
+        does not, so have a look before posting.

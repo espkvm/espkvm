@@ -423,6 +423,14 @@ esp_err_t ethernet_init(void)
     }
 #endif
 
+    /* Routers advertise to the IPv6 all-nodes group, and lwIP never joins it: it
+     * expects the interface to receive it. The MAC drops every group nobody
+     * asked for, so without this the device misses the advertisements. */
+    static const uint8_t all_nodes[6] = {0x33, 0x33, 0x00, 0x00, 0x00, 0x01};
+    if (esp_eth_ioctl(s_eth_handle, ETH_CMD_ADD_MAC_FILTER, (void *)all_nodes) != ESP_OK) {
+        ESP_LOGW(TAG, "no IPv6 router advertisements");
+    }
+
     esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
     s_eth_netif = esp_netif_new(&netif_cfg);
     ESP_RETURN_ON_FALSE(s_eth_netif, ESP_FAIL, TAG, "netif");

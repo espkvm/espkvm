@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "profile_auto.c"
+    SRCS "main.c" "profile_auto.c" "boot_cores.c"
     INCLUDE_DIRS "."
     REQUIRES
         video_pipeline
@@ -33,3 +33,8 @@ idf_component_register(
         esp_timer
         espcoredump
 )
+
+# boot_cores.c keeps core 1 stopped while core 0 creates the first tasks.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_startup_start_app"
+                                                 "-Wl,--wrap=xPortStartScheduler"
+                                                 "-u __wrap_esp_startup_start_app")
