@@ -43,6 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: tools/fetch-cjson.sh .cjson
+      # The AmneziaWG test links wireguard_lwip's ChaCha20 from microlink.
+      - run: git submodule update --init --depth 1 third_party/microlink
       - run: components/kvm_screentext/test/run.sh
       - run: components/video_pipeline/test/run.sh
       # Two settings on one pin. This one guards what arrives from outside -
