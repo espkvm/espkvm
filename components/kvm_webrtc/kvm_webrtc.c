@@ -262,6 +262,7 @@ static void session_free(sess_t *s)
              (unsigned)s->id, (unsigned)s->frames, (unsigned)s->pkts, (unsigned)s->resent,
              (unsigned)s->plis, (unsigned)s->drops, (unsigned)s->audio_pkts, (unsigned)s->inputs);
     memset(s, 0, sizeof(*s));
+    video_frame_watch(VIDEO_WATCH_WEBRTC, -1);
     video_frame_viewer_leave();
 }
 
@@ -1120,6 +1121,7 @@ esp_err_t kvm_webrtc_offer(const char *offer, const uint8_t owner[32], char **an
     }
 
     video_frame_viewer_enter(); /* the encoder warms up while ICE and DTLS run */
+    video_frame_watch(VIDEO_WATCH_WEBRTC, 1);
     lock();
     n.id = s_next_id++;
     n.st = ST_ICE;

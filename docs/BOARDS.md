@@ -614,6 +614,32 @@ so the panel gets no clean logic level and stays dark with nothing in the log.
 The NANO pins come from [@DaveDavenport](https://github.com/DaveDavenport), who
 tested them.
 
+## Touch screen (optional)
+
+<img src="dsi-status.webp" alt="The 7-inch status screen: the target's picture, network, Tailscale, viewers, chip, microSD and recording cards, buttons for power, reset, Wake-on-LAN and the KVM switch">
+
+A 7&Prime; 1024&times;600 MIPI-DSI panel with an EK79007 controller and GT911
+touch, such as the one made for the ESP32-P4 Function EV board. It plugs into
+the board's DSI connector, and needs two GPIOs besides: the panel's reset and
+its backlight. On the Function EV they default to GPIO33 and GPIO26. The touch
+controller sits on the capture chip's I2C bus. Pick
+**EK79007 1024x600 7-inch DSI, touch** under Settings &rarr; Display.
+
+Four tabs along the bottom:
+
+- **Status**: the target's picture, the network, Tailscale, viewers, chip temperature, microSD and recording, buttons for power, reset, Wake-on-LAN and the KVM switch, and Pause, Screenshot and Record. A button for something that is not set up is hidden.
+- **Picture**: the target's screen at full size. A tap clicks where you tap, or, with a relative mouse, the panel works as a touchpad. Two fingers zoom up to 4&times; and move the picture. A strip of keys and an on-screen keyboard type into the target.
+- **QR code**: opens the console from a phone.
+- **Device**: brightness, a night dimmer, a touch lock and the firmware update.
+
+Anything that cannot be taken back, such as power, reset or a firmware install,
+needs a second tap within 3 seconds, and the header says what it will do. With
+**Display sleep** set, the screen goes dark after that time and a touch wakes
+it.
+
+The panel reads its picture from PSRAM all the time, and that costs the video
+some speed: about a tenth of the frame rate at 1080p H.264.
+
 ## Cables
 
 A CSI ribbon between the two boards (the C790 comes with a 15-pin

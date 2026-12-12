@@ -14,6 +14,10 @@
  * console stays reachable on the LAN. The private key is generated on the device
  * (X25519 via PSA) if the operator does not supply one.
  *
+ * With AmneziaWG options set (wg_awg), the same tunnel speaks AmneziaWG: the
+ * packets change on the outside only (kvm_awg.c), through wireguard_lwip's wire
+ * hook. Tailscale, on the same stack, never sets the hook and stays plain.
+ *
  * Every wireguard_lwip / lwIP call here runs from the worker task, never from an
  * lwIP callback, so it is wrapped in the TCP/IP core lock (enabled in sdkconfig).
  */
@@ -28,6 +32,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_sntp.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -36,9 +41,11 @@
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "mbedtls/base64.h"
+#include "mbedtls/platform_util.h"
 #include "psa/crypto.h"
 #include "wireguardif.h"
 
+#include "kvm_awg.h"
 #include "kvm_caps.h"
 #include "kvm_ipv6.h"
 #include "kvm_settings.h"
@@ -64,6 +71,15 @@ static char s_priv[48];
 static char s_pubkey[48]; /* our public key, cached for status */
 static char s_addr[40];
 
+/* Why the tunnel is not running, for the console; empty when nothing is wrong
+ * that the operator can fix. Under s_mtx. */
+static char s_error[96];
+
+/* The AmneziaWG options of the running tunnel. Set only while no tunnel is up
+ * (wg_reconcile stops it first); read by the hook on the TCP/IP thread. */
+static kvm_awg_t s_awg;
+static bool s_awg_on;
+
 static void wg_task(void *arg);
 static void stop_tunnel_netif(struct netif *netif);
 
@@ -71,6 +87,13 @@ static void stop_tunnel_netif(struct netif *netif);
  * callback), so an unconditional core lock is safe and never re-enters. */
 static inline void wg_lock(void) { LOCK_TCPIP_CORE(); }
 static inline void wg_unlock(void) { UNLOCK_TCPIP_CORE(); }
+
+static void set_error(const char *msg)
+{
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    snprintf(s_error, sizeof(s_error), "%s", msg ? msg : "");
+    xSemaphoreGive(s_mtx);
+}
 
 /* True once the interface has an address. Like kvm_ts, we both catch GOT_IP and
  * check the live netif, so a config change after boot still sees the network. */
@@ -183,6 +206,81 @@ static bool derive_public_key(const char *priv_b64, char *out, size_t out_n)
     return ok;
 }
 
+/* ---- AmneziaWG: kvm_awg.c on wireguard_lwip's wire hook -------------------- */
+
+void kvm_awg_random(void *buf, size_t n)
+{
+    esp_fill_random(buf, n);
+}
+
+static uint32_t awg_header(void *ctx, uint8_t type)
+{
+    return kvm_awg_header(ctx, type);
+}
+
+static uint8_t awg_input(void *ctx, uint8_t *data, size_t len, size_t *offset, size_t *msg_len)
+{
+    return kvm_awg_input(ctx, data, len, offset, msg_len);
+}
+
+/* One datagram of @p n bytes, filled by kvm_awg: an I packet (i >= 0) or junk. */
+static void awg_send_extra(const kvm_awg_t *c, int i, size_t n, wireguard_wire_send_fn send,
+                           void *send_ctx)
+{
+    struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)n, PBUF_RAM);
+    if (!p) {
+        return;
+    }
+    if (i >= 0) {
+        n = kvm_awg_ipacket(c, i, p->payload, p->len);
+        pbuf_realloc(p, (u16_t)n);
+    } else if (n) {
+        kvm_awg_random(p->payload, n);
+    }
+    if (n || i < 0) {
+        send(send_ctx, p); /* best effort: a lost one changes nothing */
+    }
+    pbuf_free(p);
+}
+
+static err_t awg_output(void *ctx, uint8_t type, struct pbuf *msg, wireguard_wire_send_fn send,
+                        void *send_ctx)
+{
+    const kvm_awg_t *c = ctx;
+    if (type == KVM_AWG_INIT) {
+        /* Ahead of each handshake, as amneziawg-go: I1..I5, then the junk. */
+        for (int i = 0; i < KVM_AWG_IPACKETS; i++) {
+            if (c->ipacket[i]) {
+                awg_send_extra(c, i, KVM_AWG_MAX_PACKET, send, send_ctx);
+            }
+        }
+        for (uint32_t j = 0; j < c->jc; j++) {
+            awg_send_extra(c, -1, kvm_awg_junk_len(c), send, send_ctx);
+        }
+    }
+    const size_t pre = kvm_awg_prefix(c, type);
+    const size_t len = msg->tot_len;
+    const size_t tail = kvm_awg_trailer(c, type, pre + len);
+    if (!pre && !tail && !c->hp) {
+        return send(send_ctx, msg); /* only the type field differs: as it is */
+    }
+    struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(pre + len + tail), PBUF_RAM);
+    if (!p) {
+        return ERR_MEM;
+    }
+    pbuf_copy_partial(msg, (uint8_t *)p->payload + pre, (u16_t)len, 0);
+    kvm_awg_seal(c, type, p->payload, len, tail);
+    const err_t err = send(send_ctx, p);
+    pbuf_free(p);
+    return err;
+}
+
+static const struct wireguard_wire_ops s_awg_ops = {
+    .header = awg_header,
+    .output = awg_output,
+    .input = awg_input,
+};
+
 /* ---- lifecycle ----------------------------------------------------------- */
 
 /* Tear the tunnel down. Flips s_started under the lock first so a concurrent
@@ -263,8 +361,11 @@ static void wg_reconcile(void)
 {
     if (!kvm_setting_bool("wg_enable")) {
         stop_tunnel();
+        kvm_awg_clear(&s_awg);
+        s_awg_on = false;
         xSemaphoreTake(s_mtx, portMAX_DELAY);
         s_pubkey[0] = '\0';
+        s_error[0] = '\0';
         xSemaphoreGive(s_mtx);
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
@@ -280,6 +381,7 @@ static void wg_reconcile(void)
          * them on this cap would disable the very inputs needed to finish the
          * config. "Not connected" is reported through kvm_wg_status, not here. */
         kvm_cap_report(KVM_CAP_WG, true, NULL);
+        set_error(NULL);
         return;
     }
 
@@ -293,6 +395,7 @@ static void wg_reconcile(void)
             priv = kvm_setting_str("wg_private_key");
         } else {
             ESP_LOGE(TAG, "could not generate a WireGuard private key");
+            set_error("Could not make a private key");
             kvm_cap_report(KVM_CAP_WG, true, NULL);
             return;
         }
@@ -338,21 +441,75 @@ static void wg_reconcile(void)
         /* Runtime/config errors below keep the cap AVAILABLE (fields stay editable
          * so a wrong value can be corrected); they log and show as "not connected". */
         ESP_LOGW(TAG, "WireGuard endpoint '%s' could not be resolved", host);
+        set_error("The peer endpoint could not be resolved");
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
     }
 
-    /* Tunnel address, and the subnet that routes through WireGuard. Without a
-     * separate mask setting a /24 is assumed - enough to reach the hub and other
-     * spokes while leaving the LAN (and the console) on the default route. */
+    /* Tunnel address, and the subnet that routes through WireGuard: the prefix
+     * the address carries (10.9.0.2/24), else a /24 - enough to reach the hub
+     * and other spokes while leaving the LAN (and the console) on the default
+     * route. A /32, as a .conf gives a client, is taken as that /24 too: alone
+     * it would route nothing through the tunnel, not even the hub. */
+    char addr_ip[40];
+    snprintf(addr_ip, sizeof(addr_ip), "%s", addr);
+    int prefix = 24;
+    char *slash = strchr(addr_ip, '/');
+    if (slash) {
+        *slash = '\0';
+        const int p = atoi(slash + 1);
+        if (p >= 8 && p <= 30) {
+            prefix = p;
+        }
+    }
     ip_addr_t tun_ip;
-    if (!resolve_ipv4(addr, &tun_ip)) {
+    if (!ipaddr_aton(addr_ip, &tun_ip) || !IP_IS_V4(&tun_ip)) {
         ESP_LOGW(TAG, "WireGuard tunnel address '%s' is not valid", addr);
+        set_error("The tunnel address is not valid");
+        kvm_cap_report(KVM_CAP_WG, true, NULL);
+        return;
+    }
+
+    /* The preshared key, if the peer has one. */
+    uint8_t psk[32];
+    bool have_psk = false;
+    const char *psk_b64 = kvm_setting_str("wg_preshared");
+    if (psk_b64[0]) {
+        size_t n = 0;
+        if (mbedtls_base64_decode(psk, sizeof(psk), &n, (const unsigned char *)psk_b64,
+                                  strlen(psk_b64)) != 0 ||
+            n != sizeof(psk)) {
+            ESP_LOGW(TAG, "the WireGuard preshared key is not 32 bytes of base64");
+            set_error("The preshared key is not valid");
+            mbedtls_platform_zeroize(psk, sizeof(psk));
+            kvm_cap_report(KVM_CAP_WG, true, NULL);
+            return;
+        }
+        have_psk = true;
+    }
+
+    /* AmneziaWG options. A server that wants them drops every plain packet, so
+     * a mistake here is an error to show, not a reason to fall back. As with
+     * the other errors above, a tunnel already up keeps its old settings: a
+     * typo made from afar does not cut the way back in. */
+    kvm_awg_t awg;
+    char awg_err[80];
+    if (!kvm_awg_parse(&awg, kvm_setting_str("wg_awg"), kvm_setting_str("wg_awg_key"), awg_err,
+                       sizeof(awg_err))) {
+        ESP_LOGW(TAG, "AmneziaWG options: %s", awg_err);
+        char msg[sizeof(s_error)];
+        snprintf(msg, sizeof(msg), "AmneziaWG: %s", awg_err);
+        set_error(msg);
+        memset(psk, 0, sizeof(psk));
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
     }
 
     stop_tunnel(); /* reconfigure = tear the old one down first */
+    kvm_awg_clear(&s_awg);
+    s_awg = awg; /* the strings in it move over */
+    mbedtls_platform_zeroize(&awg, sizeof(awg));
+    s_awg_on = kvm_awg_active(&s_awg);
 
     snprintf(s_priv, sizeof(s_priv), "%s", priv);
     snprintf(s_addr, sizeof(s_addr), "%s", addr);
@@ -360,6 +517,8 @@ static void wg_reconcile(void)
     struct netif *netif = calloc(1, sizeof(struct netif));
     if (!netif) {
         ESP_LOGE(TAG, "out of memory bringing up the WireGuard interface");
+        memset(psk, 0, sizeof(psk));
+        set_error("Out of memory");
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
     }
@@ -372,7 +531,7 @@ static void wg_reconcile(void)
     struct wireguardif_peer wgpeer;
     wireguardif_peer_init(&wgpeer);
     wgpeer.public_key = peer;
-    wgpeer.preshared_key = NULL;
+    wgpeer.preshared_key = have_psk ? psk : NULL;
     /* Accept any tunnel-side address from the hub; outbound routing is bounded by
      * the netif subnet below, so this stays a split tunnel. */
     ip_addr_set_any(false, &wgpeer.allowed_ip);
@@ -384,7 +543,7 @@ static void wg_reconcile(void)
     /* /24 tunnel subnet, split route (not the default netif). */
     ip4_addr_t ip4, mask, gw;
     ip4_addr_copy(ip4, *ip_2_ip4(&tun_ip));
-    IP4_ADDR(&mask, 255, 255, 255, 0);
+    ip4_addr_set_u32(&mask, lwip_htonl(0xffffffffu << (32 - prefix)));
     IP4_ADDR(&gw, 0, 0, 0, 0);
 
     wg_lock();
@@ -394,6 +553,8 @@ static void wg_reconcile(void)
     if (!netif_add(netif, &ip4, &mask, &gw, &init, wireguardif_init, tcpip_input)) {
         wg_unlock();
         ESP_LOGE(TAG, "the WireGuard interface did not start");
+        memset(psk, 0, sizeof(psk));
+        set_error("The tunnel did not start");
         free(netif);
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
@@ -401,6 +562,9 @@ static void wg_reconcile(void)
     err_t err;
     netif_set_up(netif);
     netif_set_link_up(netif);
+    if (s_awg_on) {
+        wireguardif_set_wire(netif, &s_awg_ops, &s_awg);
+    }
 
     uint8_t idx = WIREGUARDIF_INVALID_INDEX;
     err = wireguardif_add_peer(netif, &wgpeer, &idx);
@@ -408,9 +572,11 @@ static void wg_reconcile(void)
         err = wireguardif_connect(netif, idx);
     }
     wg_unlock();
+    memset(psk, 0, sizeof(psk)); /* the peer holds its own copy */
 
     if (err != ERR_OK || idx == WIREGUARDIF_INVALID_INDEX) {
         ESP_LOGE(TAG, "wireguardif peer/connect failed: %d", err);
+        set_error("The tunnel did not start");
         stop_tunnel_netif(netif);
         kvm_cap_report(KVM_CAP_WG, true, NULL);
         return;
@@ -431,8 +597,10 @@ static void wg_reconcile(void)
         s_sntp_started = true;
     }
 
+    set_error(NULL);
     kvm_cap_report(KVM_CAP_WG, true, NULL);
-    ESP_LOGI(TAG, "WireGuard started: %s via %s:%d", s_addr, host, port);
+    ESP_LOGI(TAG, "%s started: %s via %s:%d", s_awg_on ? "AmneziaWG" : "WireGuard", s_addr, host,
+             port);
 }
 
 /* Remove a half-brought-up netif (add_peer/connect failed after init). */
@@ -517,5 +685,7 @@ void kvm_wg_status(kvm_wg_status_t *out)
     }
     snprintf(out->address, sizeof(out->address), "%s", kvm_setting_str("wg_address"));
     snprintf(out->public_key, sizeof(out->public_key), "%s", s_pubkey);
+    snprintf(out->error, sizeof(out->error), "%s", s_error);
+    out->awg = started && s_awg_on;
     xSemaphoreGive(s_mtx);
 }

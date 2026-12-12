@@ -171,6 +171,27 @@ esp_err_t capture_snapshot_jpeg_region(uint32_t x, uint32_t y, uint32_t w, uint3
 esp_err_t capture_thumbnail(uint16_t *dst, int max_w, int max_h, bool swap, int *out_w,
                             int *out_h, uint32_t timeout_ms);
 
+/** Called with the picture, w x h RGB565 at a stride of w, low byte first. */
+typedef void (*capture_thumb_fn)(const uint16_t *px, int w, int h, void *ctx);
+
+/** A part of the frame, in 1/4096 of its width and height. */
+#define CAPTURE_AREA_ONE 4096
+typedef struct {
+    uint16_t x, y, w, h;
+} capture_area_t;
+
+/**
+ * capture_thumbnail without the copy: @p fn gets the picture where the PPA put
+ * it, and it holds still until @p fn returns. For a large panel, whose
+ * picture is a megabyte: a second copy of it would not fit. @p fn runs on the
+ * caller's task, and only when the result is ESP_OK.
+ *
+ * @p area, or NULL for the whole frame, is the part to show: a zoom. A part
+ * may come out larger than it is in the frame, up to four times.
+ */
+esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area, uint32_t timeout_ms,
+                                capture_thumb_fn fn, void *ctx);
+
 /**
  * Open a persistent JPEG path for one VNC viewer. The returned bytes remain
  * valid until the next call; the caller must send them before asking again.

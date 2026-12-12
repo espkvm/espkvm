@@ -764,6 +764,9 @@ char *kvm_settings_schema_json(void)
         if (d->flags & KVM_SF_PIN) {
             cJSON_AddBoolToObject(o, "pin", true);
         }
+        if (d->flags & KVM_SF_LINES) {
+            cJSON_AddBoolToObject(o, "lines", true);
+        }
         if (d->flags & KVM_SF_PROFILE) {
             cJSON_AddBoolToObject(o, "profile", true);
         }

@@ -71,6 +71,12 @@ typedef struct {
 void kvm_notify_status(kvm_notify_status_t *out);
 
 /**
+ * The last notification sent, for a status screen to show: its kind, title
+ * and text. Returns a number that goes up with each one, 0 before the first.
+ */
+uint32_t kvm_notify_last(kvm_notify_ev_t *kind, char *title, size_t title_cap, char *body, size_t body_cap);
+
+/**
  * Which channels are set up, keyed by the setting that routes to each:
  * {"notify_tg_ev":true,"notify_hook_ev":false,...}. Returns the length, or 0
  * if @p cap is too small.

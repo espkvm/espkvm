@@ -195,6 +195,14 @@ typedef struct {
 void kvm_storage_rescue_status(kvm_rescue_t *out);
 
 /**
+ * Give the target's USB drive @p image: a file in the card's root, "@rescue",
+ * or "" to take the medium out. It goes into the msc_image setting, as the
+ * console's Media panel does, so it shows there at once and outlives a
+ * restart. False with @p why when it cannot be.
+ */
+bool kvm_storage_choose_image(const char *image, char *why, size_t why_len);
+
+/**
  * The built-in rescue image as a source, read-only. Coexists with the card.
  * @return ESP_OK, ESP_ERR_NOT_SUPPORTED with no rescue partition,
  *         ESP_ERR_NOT_FOUND when it is empty, or ESP_ERR_INVALID_STATE while it

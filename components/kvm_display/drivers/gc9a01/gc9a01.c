@@ -1106,7 +1106,7 @@ static esp_err_t attach_ctrl(void **ctx, lcd_ctrl_t ctrl)
     esp_lcd_panel_disp_on_off(g->panel, true);
 
     g->square = ctrl == CTRL_ST7789;
-    backlight_set(g, (int)kvm_setting_int("disp_bright"));
+    backlight_set(g, kvm_display_brightness());
 
     ESP_LOGI(TAG, "%s up on SPI%d (sclk %d mosi %d cs %d dc %d rst %d bl %d)",
              ctrl == CTRL_ST7789 ? "ST7789" : "GC9A01", CONFIG_KVM_GC9A01_SPI_HOST, sclk, mosi,
@@ -1320,7 +1320,7 @@ static esp_err_t render(void *ctx, const kvm_display_status_t *status)
         g->screen = shown;
         g->page_us = now;
     }
-    backlight_set(g, (int)kvm_setting_int("disp_bright"));
+    backlight_set(g, kvm_display_brightness());
     if (status->notice[0]) {
         /* A notice arriving mid-splash ends the splash: by the time it clears,
          * an animation about having just booted is no longer news. */

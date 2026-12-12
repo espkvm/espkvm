@@ -32,6 +32,8 @@ typedef struct {
     bool up;              /**< a handshake with the peer has completed */
     char address[40];     /**< the device's address on the tunnel (>= wg_address max_len) */
     char public_key[48];  /**< our public key (base64) to add to the peer */
+    bool awg;             /**< it speaks AmneziaWG (wg_awg is set) */
+    char error[96];       /**< why it is not running, if the settings are at fault; or "" */
 } kvm_wg_status_t;
 
 /** Fill @p out with the tunnel's current state. */

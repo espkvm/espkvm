@@ -4,6 +4,27 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-12-12
+
+### Added
+
+- A 7-inch 1024x600 MIPI-DSI touch screen (EK79007 with GT911 touch) as the status display. The Status tab shows the target's screen, network, Tailscale, viewers, chip temperature, microSD and recording, with buttons for power, reset, Wake-on-LAN and the KVM switch, and Pause, Screenshot and Record under the picture. Buttons for things that are not set up are hidden.
+- On the touch screen, the Picture tab shows the target's screen at full size and works as the mouse: a tap clicks where you tap, or, with a relative mouse, the panel is a touchpad. Two fingers zoom up to 4x and move the picture. A strip of keys (Esc, F2, F12, Del, Enter, arrows, Ctrl+Alt+Del) and an on-screen keyboard type into the target.
+- On the touch screen, anything that cannot be taken back (power, reset, Ctrl+Alt+Del, a firmware install, stopping a recording, another KVM port, other media) needs a second tap within 3 seconds, and the header says what it will do. The Device tab has brightness, a night dimmer, a touch lock and the firmware update. A QR code tab opens the console from a phone. With Display sleep set, the screen goes dark and a touch wakes it. Log messages that the picture does not show come up in the header.
+- The touch screen costs some frame rate while it is on, about a tenth at 1080p H.264. On the Function EV the backlight defaults to GPIO26 and reset to GPIO33.
+- AmneziaWG 1.0 to 3.1 on the WireGuard client, for servers made with the Amnezia app or amneziawg-go: junk packets before the handshake, I1 to I5 packets, random prefixes, header ranges, header protection and random trailers. Put the server's extra lines (Jc, S1, H1, I1 and the like) in Settings > VPN > AmneziaWG options. With the field empty the tunnel is plain WireGuard, as before.
+- Import a .conf in Settings > VPN: paste the file a WireGuard or AmneziaWG server gave you, or pick it, and the fields are filled in. Lines the device does not use, such as DNS, are listed under it.
+- WireGuard preshared key.
+- The VPN tab shows why WireGuard did not start, such as an endpoint that does not resolve or an AmneziaWG option it does not take. A tunnel that is already up keeps its old settings until the new ones are right, so a typo made from afar does not cut you off.
+
+### Changed
+
+- With nobody watching, recording or reading the screen, the capture keeps 5 frames a second instead of every frame. That leaves memory bandwidth for the rest, and the first frame for a new viewer still comes at once.
+
+### Fixed
+
+- WireGuard did not start when the tunnel address had a prefix, such as `10.9.0.2/24`, the way a .conf writes it. Now the prefix sets the netmask. An address without one is still a /24.
+
 ## [0.98.1] - 2026-12-11
 
 ### Added

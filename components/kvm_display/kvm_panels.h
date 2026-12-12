@@ -16,12 +16,13 @@ typedef enum {
     KVM_PANEL_DRV_SSD1315 = 3,
     KVM_PANEL_DRV_SH1107 = 4,
     KVM_PANEL_DRV_ST7789 = 5,
+    KVM_PANEL_DRV_DSI_EK79007 = 6,
 } kvm_panel_drv_t;
 
 typedef struct {
     uint8_t drv;
-    uint8_t w;         /* glass width, pixels */
-    uint8_t h;         /* glass height, pixels */
+    uint16_t w;        /* glass width, pixels */
+    uint16_t h;        /* glass height, pixels */
     uint8_t extra_col; /* where the glass starts in the controller's RAM */
 } kvm_panel_t;
 

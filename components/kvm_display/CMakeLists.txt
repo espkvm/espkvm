@@ -8,6 +8,8 @@ idf_component_register(
         "drivers/sh1106/sh1106.c"
         "drivers/sh1107/sh1107.c"
         "drivers/gc9a01/gc9a01.c"
+        "drivers/dsi/dsi_draw.c"
+        "drivers/dsi/dsi_ek79007.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "drivers"
     PRIV_REQUIRES
@@ -23,6 +25,10 @@ idf_component_register(
         kvm_hid
         kvm_cec
         kvm_media
+        kvm_atx
+        kvm_storage
+        kvm_record
+        kvm_notify
         esp_netif
         esp_timer
         esp_app_format

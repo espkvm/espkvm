@@ -1614,6 +1614,11 @@ static int32_t clamp_abs(int32_t v)
     return v < 0 ? 0 : v > USB_HID_ABS_MAX ? USB_HID_ABS_MAX : v;
 }
 
+bool usb_hid_pointer_relative(void)
+{
+    return atomic_load(&s_rel_mode);
+}
+
 static void send_abs(const abs_mouse_report_t *r)
 {
     if (atomic_load(&s_rel_mode)) {

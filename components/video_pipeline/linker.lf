@@ -1,0 +1,10 @@
+# The CSI DMA interrupt (esp_driver_cam) calls dw_gdma_channel_config_transfer()
+# for every frame. With CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE that interrupt runs
+# during flash writes too, but IDF's DW_GDMA_*_FUNC_IN_IRAM options leave this
+# function in flash: the first frame landing during a flash write (an update,
+# a setting saved) crashed the board. IDF v6.1.
+[mapping:espkvm_dw_gdma_csi]
+archive: libesp_driver_dma.a
+entries:
+    if CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE = y:
+        dw_gdma: dw_gdma_channel_config_transfer (noflash)

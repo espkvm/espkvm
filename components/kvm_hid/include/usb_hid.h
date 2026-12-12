@@ -105,6 +105,11 @@ usb_hid_power_t usb_hid_power_on(void);
  */
 void usb_hid_mouse_abs(uint8_t buttons, uint16_t x, uint16_t y, int8_t wheel, int8_t pan);
 
+/** True when the target has the relative mouse (setting mouse_mode): an
+    absolute position then reaches it as a move, which its pointer speed-up
+    scales, so it does not land where it was aimed. */
+bool usb_hid_pointer_relative(void);
+
 /** Relative motion in mickeys, for pointer-lock and captured-cursor software. */
 void usb_hid_mouse_rel(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel, int8_t pan);
 

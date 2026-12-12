@@ -10,6 +10,8 @@
  */
 #pragma once
 
+#include "esp_err.h"
+
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -70,6 +72,17 @@ void kvm_display_next_page(void);
 
 /** The status display off, or back on. */
 void kvm_display_toggle(void);
+
+/**
+ * A newer release is out (@p version), or "" when there is none. A touch
+ * screen shows it and installs it with @p install on a tap; the caller owns
+ * what installing means, the display only asks for it.
+ */
+typedef esp_err_t (*kvm_display_install_fn)(const char *version);
+void kvm_display_offer_update(const char *version, kvm_display_install_fn install);
+
+/** A panel that offers releases (kvm_display_offer_update) is attached now. */
+bool kvm_display_offers_updates(void);
 
 #ifdef __cplusplus
 }

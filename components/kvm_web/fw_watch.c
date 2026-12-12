@@ -7,9 +7,12 @@
  * says so on the channels that take it. Once per release: the last one told
  * about is kept in NVS, so a restart does not say it again.
  *
- * It asks only with the update check on and a channel ticked for it, which
- * already means a way out to the internet. Otherwise it stays quiet, as the
- * device always has.
+ * A touch screen is told too, and offers to install it.
+ *
+ * It asks only with the update check on and either a channel ticked for it,
+ * or a touch screen attached and the device allowed to fetch releases itself.
+ * Both already mean a way out to the internet. Otherwise it stays quiet, as
+ * the device always has.
  */
 #include "fw_install.h"
 #include "fw_version.h"
@@ -19,6 +22,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "kvm_display.h"
 #include "kvm_notify.h"
 #include "kvm_settings.h"
 #include "nvs.h"
@@ -61,6 +65,13 @@ static void told_set(const char *v)
     }
 }
 
+/* From the screen: no trial, as whoever tapped it stands at the device, and
+   the bootloader still rolls back an image that does not start. */
+static esp_err_t install_from_screen(const char *version)
+{
+    return fw_install_start(version, 0);
+}
+
 static void check_task(void *arg)
 {
     (void)arg;
@@ -80,7 +91,9 @@ static void check_task(void *arg)
     int cmp = 0;
     char told[FW_INSTALL_VERSION_MAX];
     told_get(told, sizeof(told));
-    if (fw_version_cmp(latest, running, &cmp) && cmp > 0 && strcmp(latest, told) != 0) {
+    const bool newer = fw_version_cmp(latest, running, &cmp) && cmp > 0;
+    kvm_display_offer_update(newer ? latest : "", install_from_screen);
+    if (newer && strcmp(latest, told) != 0 && kvm_notify_routes(KVM_NOTIFY_RELEASE)) {
         char body[320];
         int o = snprintf(body, sizeof(body),
                          "ESP-KVM %s is out. This device runs %s. Open the console to install it.",
@@ -106,7 +119,8 @@ static void tick(void *arg)
     if (s_running || now < s_next_us) {
         return;
     }
-    if (!kvm_setting_bool("upd_check") || !kvm_notify_routes(KVM_NOTIFY_RELEASE)) {
+    if (!kvm_setting_bool("upd_check") ||
+        (!kvm_notify_routes(KVM_NOTIFY_RELEASE) && !(kvm_display_offers_updates() && fw_may_check()))) {
         return; /* nobody asked: no request goes out */
     }
     s_running = true;

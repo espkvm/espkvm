@@ -13,6 +13,7 @@
  */
 #include "cJSON.h"
 #include "fw_install.h"
+#include "fw_version.h"
 
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
@@ -64,6 +65,7 @@ static const char *TAG = "fw_install";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static fw_install_status_t s_status;
 static char s_version[FW_INSTALL_VERSION_MAX];
+static const char *s_title = "UPDATE"; /* on the display: "ROLLBACK" to an older one */
 static uint32_t s_trial_s; /* see kvm_ota_trial.h; 0 = none */
 
 /*
@@ -297,7 +299,7 @@ static void fail(esp_http_client_handle_t http, esp_ota_handle_t ota, const char
     }
     drop_tls();
     ESP_LOGE(TAG, "%s", why);
-    kvm_display_notice("ROLLBACK", "failed", -1, 10000);
+    kvm_display_notice(s_title, "failed", -1, 10000);
     set_state(FW_INSTALL_FAILED, -1, why);
 }
 
@@ -308,7 +310,7 @@ static void install_task(void *arg)
     char url[URL_MAX];
     snprintf(url, sizeof(url), RELEASE_URL_FMT, s_version, s_version, kvm_board_id());
     ESP_LOGW(TAG, "installing %s from %s", s_version, url);
-    kvm_display_notice("ROLLBACK", "fetching", 0, 60000);
+    kvm_display_notice(s_title, "fetching", 0, 60000);
     set_state(FW_INSTALL_RUNNING, -1, "asking GitHub for the image");
 
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
@@ -499,7 +501,7 @@ static void install_task(void *arg)
             if (pct / 5 != shown) {
                 shown = pct / 5;
                 set_state(FW_INSTALL_RUNNING, pct, "downloading");
-                kvm_display_notice("ROLLBACK", "fetching", pct, 60000);
+                kvm_display_notice(s_title, "fetching", pct, 60000);
             }
         }
     }
@@ -509,7 +511,7 @@ static void install_task(void *arg)
     drop_tls();
 
     set_state(FW_INSTALL_RUNNING, 100, "checking the image");
-    kvm_display_notice("ROLLBACK", "verifying", 100, 30000);
+    kvm_display_notice(s_title, "verifying", 100, 30000);
     err = flash_run(do_ota_end, &ota);
     if (err != ESP_OK) {
         fail(NULL, 0, err == ESP_ERR_OTA_VALIDATE_FAILED
@@ -526,7 +528,7 @@ static void install_task(void *arg)
     }
 
     ESP_LOGW(TAG, "%s written to %s, restarting", s_version, target->label);
-    kvm_display_notice("ROLLBACK", "restarting", 100, 20000);
+    kvm_display_notice(s_title, "restarting", 100, 20000);
     set_state(FW_INSTALL_DONE, 100, "installed; restarting");
     /*
      * Time for the console to read the status above and put its restart screen
@@ -645,6 +647,9 @@ esp_err_t fw_install_start(const char *version, uint32_t trial_s)
     }
     strlcpy(s_version, version, sizeof(s_version));
     s_trial_s = trial_s;
+    const esp_app_desc_t *app = esp_app_get_description();
+    int cmp = 0;
+    s_title = app && fw_version_cmp(version, app->version, &cmp) && cmp < 0 ? "ROLLBACK" : "UPDATE";
     char ver[sizeof(s_status.version)];
     const size_t vlen = strlcpy(ver, version, sizeof(ver)) + 1;
     portENTER_CRITICAL(&s_lock);

@@ -17,3 +17,7 @@ CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/funcev-rev1/manifest.json"
 # USB Serial/JTAG. A rev 1.x unit can be either, so the log goes to both.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
+
+# The 7-inch DSI screen: its backlight wire on J1 pin 31 (GPIO26), reset on
+# pin 29 (GPIO33, the default).
+CONFIG_KVM_DISP_BL_GPIO=26

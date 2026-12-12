@@ -1,6 +1,9 @@
 ## Managed dependencies for kvm_display.
 ## The GC9A01 round-LCD panel driver; the I2C OLEDs use no external component.
+## The 7" MIPI-DSI panel (EK79007) and its GT911 touch.
 ## qrcode encodes the hotspot join code for panels with room to draw one.
 dependencies:
   espressif/esp_lcd_gc9a01: "^2.0.0"
   espressif/qrcode: "^0.2.0"
+  espressif/esp_lcd_ek79007: "2.0.2"
+  espressif/esp_lcd_touch_gt911: "1.2.2"

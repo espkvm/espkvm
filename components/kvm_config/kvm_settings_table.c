@@ -107,6 +107,7 @@ static const char *const s_display_choices[] = {
     "SH1107 128x64 (M5Stack Unit OLED)",
     "SSD1309 128x64 (M5Stack Unit Glass2, untested)",
     "ST7789 240x240 (JetKVM Mini)",
+    "EK79007 1024x600 7-inch DSI, touch",
 };
 /* How far the square colour panels turn, clockwise. */
 static const char *const s_disp_rotate[] = {"0", "90", "180", "270"};
@@ -116,6 +117,9 @@ static const char *const s_disp_rotate_labels[] = {
 /* The disp_type values that are SPI LCDs: GC9A01 (2) and ST7789 (15). Their
    pins show for both; the OLED's own I2C pins for everything else. */
 #define DISP_SPI_TYPES ((1 << 2) | (1 << 15))
+/* The 7-inch DSI panel (16): it has a reset and a backlight pin and a
+   brightness, but no SPI pins, and it does not turn. */
+#define DISP_DSI_TYPES (1 << 16)
 /* A built-in panel (the JetKVM Mini): its type and pins are not the
    operator's to change, so they never show, and the colour-panel settings
    (brightness, the picture page) hang on the display being on rather than on
@@ -123,6 +127,8 @@ static const char *const s_disp_rotate_labels[] = {
 #if CONFIG_KVM_DISP_FIXED
 #define DISP_TYPE_SHOW 2           /* disp_enable never equals 2 */
 #define DISP_PIN_SHOW 0            /* in no type */
+#define DISP_RSTBL_SHOW 0
+#define DISP_LIGHT_VAL 1
 #define DISP_OLED_SHOW 0x7fffffff  /* notIn every type */
 #define DISP_COLOUR_KEY "disp_enable"
 #define DISP_COLOUR_VAL 1
@@ -130,9 +136,11 @@ static const char *const s_disp_rotate_labels[] = {
 #else
 #define DISP_TYPE_SHOW 1
 #define DISP_PIN_SHOW DISP_SPI_TYPES
-#define DISP_OLED_SHOW DISP_SPI_TYPES
+#define DISP_RSTBL_SHOW (DISP_SPI_TYPES | DISP_DSI_TYPES)
+#define DISP_OLED_SHOW (DISP_SPI_TYPES | DISP_DSI_TYPES)
 #define DISP_COLOUR_KEY "disp_type"
 #define DISP_COLOUR_VAL DISP_SPI_TYPES
+#define DISP_LIGHT_VAL (DISP_SPI_TYPES | DISP_DSI_TYPES)
 #define DISP_COLOUR_FLAGS KVM_SF_SHOW_IN
 #endif
 #ifndef CONFIG_KVM_BTN_COUNT
@@ -1642,7 +1650,8 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "wg_address", .section = "vpn", .group = "WireGuard", .type = KVM_VT_STR,
         .title = "Tunnel address",
-        .help = "The device's own IP on the WireGuard network, e.g. 10.9.0.2.",
+        .help = "The device's own IP on the WireGuard network, e.g. 10.9.0.2/24. "
+                "Without a prefix, or with /32, it is a /24.",
         .def_str = "", .max_len = 31, .requires_cap = KVM_CAP_WG,
     },
     {
@@ -1659,6 +1668,13 @@ static const kvm_setting_t s_settings[] = {
         .def_str = "", .max_len = 47, .requires_cap = KVM_CAP_WG,
     },
     {
+        .key = "wg_preshared", .section = "vpn", .group = "WireGuard", .type = KVM_VT_STR,
+        .title = "Preshared key",
+        .help = "Optional. A base64 key the peer shares with this device on top of the "
+                "public keys. Leave empty if the peer has none.",
+        .def_str = "", .max_len = 47, .flags = KVM_SF_SECRET, .requires_cap = KVM_CAP_WG,
+    },
+    {
         .key = "wg_endpoint", .section = "vpn", .group = "WireGuard", .type = KVM_VT_STR,
         .title = "Peer endpoint",
         .help = "host:port of the peer, e.g. vpn.example.com:51820.",
@@ -1670,6 +1686,21 @@ static const kvm_setting_t s_settings[] = {
         .help = "Keeps a NAT/firewall mapping open. 25 is typical; 0 disables it.",
         .min = 0, .max = 65535, .def = 25, .requires_cap = KVM_CAP_WG,
         .unit = "s",
+    },
+    {
+        .key = "wg_awg", .section = "vpn", .group = "WireGuard", .type = KVM_VT_STR,
+        .title = "AmneziaWG options",
+        .help = "For an AmneziaWG server: the lines of its .conf that plain WireGuard does "
+                "not have (Jc, S1, H1, I1 and the like), one per line. They make the packets "
+                "look unlike WireGuard. Empty for a plain WireGuard peer. AmneziaWG 1.0 to 3.1. "
+                "Import a .conf below to fill it in.",
+        .def_str = "", .max_len = 1500, .flags = KVM_SF_LINES, .requires_cap = KVM_CAP_WG,
+    },
+    {
+        .key = "wg_awg_key", .section = "vpn", .group = "WireGuard", .type = KVM_VT_STR,
+        .title = "Header protection key",
+        .help = "AmneziaWG 3: the HeaderProtectionKey line of the .conf. Empty if it has none.",
+        .def_str = "", .max_len = 64, .flags = KVM_SF_SECRET, .requires_cap = KVM_CAP_WG,
     },
     {
         .key = "wg_sntp", .section = "vpn", .group = "WireGuard", .type = KVM_VT_BOOL,
@@ -2176,7 +2207,7 @@ static const kvm_setting_t s_settings[] = {
         .help = "Which panel is wired, controller and size together. SSD1306 and SH1106 "
                 "are I2C OLEDs - pick SH1106 if the image is shifted by two pixels or "
                 "wraps. GC9A01 is a round colour SPI LCD, e.g. the Waveshare 1.28\" "
-                "module. ST7789 is the square colour LCD built into the JetKVM Mini. None of this can be detected: one chip drives every size and "
+                "module. ST7789 is the square colour LCD built into the JetKVM Mini. EK79007 is the 7-inch 1024x600 touch screen on the MIPI-DSI connector. None of this can be detected: one chip drives every size and "
                 "reports none of it. A wrong size shows the picture squeezed into part "
                 "of the glass, or every other row missing. Shorter panels show fewer "
                 "status lines.",
@@ -2186,11 +2217,43 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "disp_bright", .section = "display", .group = "Screen", .type = KVM_VT_INT,
         .title = "Brightness",
-        .help = "How bright the backlight of a colour SPI LCD is. Takes effect at once. "
+        .help = "How bright the backlight of a colour LCD is. Takes effect at once. "
                 "Needs the backlight pin set, and does nothing on the OLEDs.",
         .min = 5, .max = 100, .def = CONFIG_KVM_DISP_BRIGHT_DEFAULT, .unit = "%",
         .requires_cap = -1, .flags = DISP_COLOUR_FLAGS,
-        .visible_key = DISP_COLOUR_KEY, .visible_val = DISP_COLOUR_VAL,
+        .visible_key = DISP_COLOUR_KEY, .visible_val = DISP_LIGHT_VAL,
+    },
+    {
+        .key = "disp_night", .section = "display", .group = "Screen", .type = KVM_VT_INT,
+        .title = "Night brightness",
+        .help = "The backlight at night, between the two hours below. Needs the time, from the "
+                "network or the clock chip. 0 keeps the day brightness.",
+        .min = 0, .max = 100, .def = 0, .unit = "%",
+        .requires_cap = -1, .flags = DISP_COLOUR_FLAGS,
+        .visible_key = DISP_COLOUR_KEY, .visible_val = DISP_LIGHT_VAL,
+    },
+    {
+        .key = "disp_night_from", .section = "display", .group = "Screen", .type = KVM_VT_INT,
+        .title = "Night from",
+        .help = "The hour the night brightness starts, 0 to 23.",
+        .min = 0, .max = 23, .def = 22, .unit = "h", .requires_cap = -1,
+        .flags = KVM_SF_SHOW_NE, .visible_key = "disp_night", .visible_val = 0,
+    },
+    {
+        .key = "disp_night_to", .section = "display", .group = "Screen", .type = KVM_VT_INT,
+        .title = "Night until",
+        .help = "The hour the day brightness comes back, 0 to 23.",
+        .min = 0, .max = 23, .def = 7, .unit = "h", .requires_cap = -1,
+        .flags = KVM_SF_SHOW_NE, .visible_key = "disp_night", .visible_val = 0,
+    },
+    {
+        .key = "disp_lock", .section = "display", .group = "Screen", .type = KVM_VT_BOOL,
+        .title = "Lock the touch screen",
+        .help = "The touch screen does nothing until a finger is held on it for a second, and "
+                "it locks again 30 seconds after the last touch. A stray touch then cannot press "
+                "a button.",
+        .def = 0, .requires_cap = -1, .flags = DISP_COLOUR_FLAGS,
+        .visible_key = DISP_COLOUR_KEY, .visible_val = DISP_DSI_TYPES,
     },
     {
         .key = "disp_dwell", .section = "display", .group = "Screen", .type = KVM_VT_INT,
@@ -2203,8 +2266,9 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "disp_sleep", .section = "display", .group = "Screen", .type = KVM_VT_INT,
         .title = "Sleep after",
-        .help = "The screen goes dark after this long, and the display button wakes it on "
-                "the page it had. An update or a notice lights it too. 0 keeps it on.",
+        .help = "The screen goes dark after this long, and the display button or a touch on "
+                "a touch screen wakes it on the page it had. An update or a notice lights it "
+                "too. 0 keeps it on.",
         .min = 0, .max = 3600, .def = 0, .unit = "s", .requires_cap = -1,
         .visible_key = "disp_enable", .visible_val = 1,
     },
@@ -2279,9 +2343,9 @@ static const kvm_setting_t s_settings[] = {
     },
     {
         .key = "disp_rst", .section = "display", .group = "Wiring", .type = KVM_VT_INT, .title = "LCD RST",
-        .help = "Reset GPIO for the SPI LCD. -1 (None) if RST is tied to 3V3.",
+        .help = "Reset GPIO for the LCD. -1 (None) if RST is tied to 3V3.",
         .min = -1, .max = 54, .def = CONFIG_KVM_DISP_RST_GPIO, .requires_cap = -1, .flags = KVM_SF_PIN | KVM_SF_REBOOT | KVM_SF_SHOW_IN,
-        .visible_key = "disp_type", .visible_val = DISP_PIN_SHOW, /* SPI LCDs */
+        .visible_key = "disp_type", .visible_val = DISP_RSTBL_SHOW, /* SPI and DSI LCDs */
     },
     {
         .key = "disp_sda", .section = "display", .group = "Wiring", .type = KVM_VT_INT, .title = "OLED SDA",
@@ -2300,9 +2364,9 @@ static const kvm_setting_t s_settings[] = {
     },
     {
         .key = "disp_bl", .section = "display", .group = "Wiring", .type = KVM_VT_INT, .title = "LCD backlight",
-        .help = "Backlight GPIO for the SPI LCD. -1 (None) if BL is tied to 3V3 (always on).",
+        .help = "Backlight GPIO for the LCD. -1 (None) if BL is tied to 3V3 (always on).",
         .min = -1, .max = 54, .def = CONFIG_KVM_DISP_BL_GPIO, .requires_cap = -1, .flags = KVM_SF_PIN | KVM_SF_REBOOT | KVM_SF_SHOW_IN,
-        .visible_key = "disp_type", .visible_val = DISP_PIN_SHOW, /* SPI LCDs */
+        .visible_key = "disp_type", .visible_val = DISP_RSTBL_SHOW, /* SPI and DSI LCDs */
     },
 };
 /* clang-format on */

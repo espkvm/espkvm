@@ -1145,6 +1145,7 @@ static bool client_loop(int fd, uint32_t generation, const char *first_ip)
     viewer_set(ip, conn.tls != NULL);
     client_state_t state = {0};
     video_frame_viewer_enter();
+    video_frame_watch(VIDEO_WATCH_VNC, 1);
     bool has_frame = false;
     bool stream_open = false;
     uint32_t last_seq = video_frame_seq();
@@ -1332,6 +1333,7 @@ static bool client_loop(int fd, uint32_t generation, const char *first_ip)
         capture_vnc_snapshot_end();
     }
     free(h264.buf);
+    video_frame_watch(VIDEO_WATCH_VNC, -1);
     video_frame_viewer_leave();
     conn_close(&conn);
     return alive;

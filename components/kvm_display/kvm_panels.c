@@ -44,6 +44,8 @@ static const kvm_panel_t k_panels[] = {
     {KVM_PANEL_DRV_SSD1306, 128, 64, 0},
     /* The JetKVM Mini's built-in 240x240 colour LCD. */
     {KVM_PANEL_DRV_ST7789, 240, 240, 0},
+    /* A 7" 1024x600 MIPI-DSI panel with an EK79007 and GT911 touch. */
+    {KVM_PANEL_DRV_DSI_EK79007, 1024, 600, 0},
 };
 
 const kvm_panel_t *kvm_panel_selected(void)

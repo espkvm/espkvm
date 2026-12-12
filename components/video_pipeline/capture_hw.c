@@ -384,6 +384,7 @@ static void capture_configure_p4_csi_bridge(uint32_t hres, uint32_t vres)
  */
 static volatile bool s_gate_closed;
 static volatile bool s_gate_on;
+static volatile bool s_idle; /* nobody needs every frame: see capture_hw_idle() */
 static volatile int64_t s_gate_opened_us;
 
 void capture_hw_frame_gate_open(void)
@@ -401,6 +402,25 @@ void capture_hw_frame_gate_set(bool on)
     if (!on) {
         capture_hw_frame_gate_open();
     }
+}
+
+/*
+ * With nobody watching, the frames still land in PSRAM 30 or 60 times a
+ * second, some 125 MB/s at 1080p30, for the few the idle readers take. Idle,
+ * the gate closes after each frame and the loop opens it only when it wants
+ * the next one.
+ */
+void capture_hw_idle(bool idle)
+{
+    s_idle = idle;
+    if (!idle) {
+        capture_hw_frame_gate_open();
+    }
+}
+
+bool capture_hw_gate_closed(void)
+{
+    return s_gate_closed;
 }
 
 int64_t capture_hw_gate_opened_us(void)
@@ -463,7 +483,7 @@ static bool IRAM_ATTR cam_on_done(esp_cam_ctlr_handle_t h, esp_cam_ctlr_trans_t 
             /* Close the bridge until the loop wants the next frame; see
              * capture_hw_frame_gate_open(). The DMA is already set up for the
              * next buffer and waits. */
-            if (s_gate_on) {
+            if (s_gate_on || s_idle) {
                 MIPI_CSI_BRIDGE.csi_en.csi_brg_en = 0;
                 s_gate_closed = true;
             }

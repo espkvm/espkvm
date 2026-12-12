@@ -60,7 +60,7 @@ be given a URL.
 | `GET /api/v1/locale` | the console language kept on the device, as its JSON file (see [TRANSLATING.md](TRANSLATING.md)), or 404 for English. Needs no sign-in, so the sign-in page opens in it too |
 | `PUT /api/v1/locale`, `DELETE /api/v1/locale` | keep a language file on the device (the body, at most 512 KB, in the flash `storage` partition) or go back to English. The device stores the file as it is: the console checks it each time it loads it |
 | `POST /api/v1/settings/reset` | put every setting back to its default |
-| `GET /api/v1/system/info` | version, uptime, free memory, chip temperature and revision (`chipRev`, 301 = v3.1), thermal state, network, ATX power state |
+| `GET /api/v1/system/info` | version, uptime, free memory, chip temperature and revision (`chipRev`, 301 = v3.1), thermal state, network, ATX power state, the VPN (`wg.up`, `wg.awg` while AmneziaWG is in use, `wg.error` saying why WireGuard did not start) |
 | `GET /api/v1/system/memory` | each heap (internal, DMA, PSRAM) with its largest free piece and the lowest it has been, and every task's stack: where it is, its size and how close it has come to the end |
 | `GET /api/v1/system/log` | the device's own log, as a file |
 | `GET /api/v1/system/coredump`, `DELETE` | the crash dump a panic left in flash, as a file, or throw it away |

@@ -141,6 +141,7 @@ static void stream_worker_task(void *arg)
 
     t_stream_sender = true;
     video_frame_viewer_enter();
+    video_frame_watch(VIDEO_WATCH_BROWSER, 1);
     s_stream_workers++;
     /* Send whatever is on screen right now rather than waiting for the next
      * publish: on a still screen the encoder deliberately stops publishing, so
@@ -238,6 +239,7 @@ static void stream_worker_task(void *arg)
         }
     }
     s_stream_workers--;
+    video_frame_watch(VIDEO_WATCH_BROWSER, -1);
     video_frame_viewer_leave();
     const int fd = httpd_req_to_sockfd(req);
     httpd_handle_t server = req->handle;
@@ -387,6 +389,7 @@ static void video_add_client(int fd, bool text)
                 s_text_client_count++;
                 screentext_stream_enter();
             } else {
+                video_frame_watch(VIDEO_WATCH_BROWSER, 1);
                 if (s_video_client_count++ == 0) {
                     /* First viewer: the encoder is idle until someone is reading. */
                     video_frame_viewer_enter();
@@ -425,8 +428,11 @@ static void video_drop_client_locked(int index)
         screentext_stream_leave();
         return;
     }
-    if (s_video_client_count > 0 && --s_video_client_count == 0) {
-        video_frame_viewer_leave();
+    if (s_video_client_count > 0) {
+        video_frame_watch(VIDEO_WATCH_BROWSER, -1);
+        if (--s_video_client_count == 0) {
+            video_frame_viewer_leave();
+        }
     }
 }
 

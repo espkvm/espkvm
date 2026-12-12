@@ -20,7 +20,7 @@ and use [Discussions](https://github.com/espkvm/espkvm/discussions) for ideas.
 - A KVM switch in front of several machines - one GPIO to its select button, or a TESmart switch over the network; picked from the console, a schedule, a button, MQTT or the API
 - DHCP or static networking, mDNS
 - Home Assistant integration over MQTT - auto-discovered sensors and power/reset/Wake-on-LAN buttons, with optional TLS
-- VPN: classic WireGuard or native Tailscale (pick one, one shared WireGuard stack) - WireGuard is a split-tunnel client with on-device key generation; Tailscale joins a tailnet natively, reachable at its 100.x address (or MagicDNS name) from anywhere with no gateway or port-forward, and the console's TLS certificate is valid over the tailnet
+- VPN: classic WireGuard or native Tailscale (pick one, one shared WireGuard stack) - WireGuard is a split-tunnel client with on-device key generation, .conf import and AmneziaWG 1.0 to 3.1; Tailscale joins a tailnet natively, reachable at its 100.x address (or MagicDNS name) from anywhere with no gateway or port-forward, and the console's TLS certificate is valid over the tailnet
 - Installable PWA console - runs full-screen/standalone from a phone home screen; trackpad touch control
 - HTTPS with a self-issued certificate, login, and a physical password reset
 - Bring-your-own TLS certificate - install your own certificate and key in place of the self-signed one
@@ -36,7 +36,7 @@ and use [Discussions](https://github.com/espkvm/espkvm/discussions) for ideas.
 - Screen recording and screenshots to the microSD card, with a panel to download them - recorded from the stream the viewers already get, so nothing is encoded twice
 - Timelapse to the microSD card: one keyframe every few seconds or minutes, played at 25 fps
 - A dashcam: the last stretch of the screen kept in memory or on the microSD card, and saved as an MP4 with chapters when a stop screen shows, a phrase appears or the power drops - and sent to Telegram as a video
-- A status screen on the device itself (I2C OLED or round SPI LCD) - link, address, capture and health without a browser; on the round LCD also a scannable code for joining the rescue hotspot, and a ring that fills while the recovery button is held
+- A status screen on the device itself (I2C OLED, round SPI LCD, or a 7-inch DSI touch screen with the target's picture, buttons and an on-screen keyboard) - link, address, capture and health without a browser; on the round LCD also a scannable code for joining the rescue hotspot, and a ring that fills while the recovery button is held
 
 ## Planned
 
@@ -48,7 +48,6 @@ and use [Discussions](https://github.com/espkvm/espkvm/discussions) for ideas.
 - A USB network interface to the target
 - A VNC server - reach the target from any VNC client, no browser
 - Serving a USB drive plugged into the device as the target's virtual media
-- AmneziaWG - the obfuscated WireGuard fork, on top of the WireGuard client that is already here: junk packets before the handshake, junk inside it, and message types of its own ([#44](https://github.com/espkvm/espkvm/issues/44)). Asked for; it needs a server to test against
 - Yggdrasil - a decentralised overlay as an alternative to the WireGuard/Tailscale backends
 - Signed updates - the device checks an image's signature before it installs it over the network (OTA, URL, the release list); USB and the browser flasher still take any image, so own builds and forks keep working. No eFuses are burned. Secure boot itself locks a board to one key for good, so it stays the owner's choice, with the owner's own key
 

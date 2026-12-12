@@ -119,6 +119,20 @@ void video_frame_viewer_leave(void);
 int video_frame_viewer_count(void);
 
 /*
+ * The people watching, by how they watch, for a status screen. Not the same
+ * as the viewers above: those are what keeps the encoder running (all the
+ * browsers on the WebSocket count once there, a recording counts too).
+ */
+typedef enum {
+    VIDEO_WATCH_BROWSER, /* the console's WebSocket stream, or the MJPEG one */
+    VIDEO_WATCH_WEBRTC,
+    VIDEO_WATCH_VNC,
+    VIDEO_WATCH_KINDS,
+} video_watch_t;
+void video_frame_watch(video_watch_t kind, int delta);
+int video_frame_watching(video_watch_t kind);
+
+/*
  * Whether a viewer can take a new frame soon. The web server's video senders
  * answer it: @p lead_us is how long an encode started now would take. The
  * answer counts only while they are the one viewer registered; with anybody

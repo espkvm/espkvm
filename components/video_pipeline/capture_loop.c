@@ -13,6 +13,7 @@
 
 #include <inttypes.h>
 #include "kvm_regions.h"
+#include "screentext_store.h"
 #include "capture.h"
 #include "fps_gate.h"
 
@@ -329,6 +330,22 @@ static void regions_idle(capture_ctx_t *c)
     (void)capture_read_newest(c, regions_tick);
 }
 
+/*
+ * Idle: nothing is encoded, and the readers left (an area, a text watch, the
+ * display's picture) take a frame at their own pace, 200 ms at the quickest.
+ * Then a frame is let in every IDLE_FRAME_MS (capture_hw_idle()), and the
+ * rest stay out of PSRAM. A viewer, a display picture asked for or a screen
+ * read as text live ends it at once: the loop looks every IDLE_POLL_MS.
+ */
+#define IDLE_FRAME_MS 200
+#define IDLE_POLL_MS 10
+
+static bool frames_idle(void)
+{
+    return video_frame_viewer_count() == 0 && !capture_thumb_wanted() && !screentext_streaming() &&
+           !capture_snapshot_wanted() && !capture_vnc_snapshot_wanted();
+}
+
 void capture_loop_run(capture_ctx_t *c)
 {
     video_frame_store_init();
@@ -345,6 +362,7 @@ void capture_loop_run(capture_ctx_t *c)
     int64_t switch_retry_us = 0; /* after a refused codec switch */
     int64_t next_encode_us = 0; /* frame rate limit: when the next encode is due */
     int64_t last_mjpeg_us = 0;  /* when an MJPEG encode was last let through */
+    int64_t idle_frame_us = 0;  /* when a frame was last let in while idle */
 #if CAPTURE_EARLY_ENCODE
     /* When the frame last encoded early started arriving, so it is not taken
      * twice; and whether the turn after an encode may skip waiting for a frame. */
@@ -413,6 +431,21 @@ void capture_loop_run(capture_ctx_t *c)
             continue;
         }
 
+        const bool idle = frames_idle();
+        capture_hw_idle(idle);
+        if (idle && capture_hw_gate_closed()) {
+            const int64_t now = esp_timer_get_time();
+            if (now - idle_frame_us < (int64_t)IDLE_FRAME_MS * 1000) {
+                vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
+                continue;
+            }
+            idle_frame_us = now;
+            while (xSemaphoreTake(c->csi_done_sem, 0) == pdTRUE) {
+                /* wait for the frame let in now, not one from before */
+            }
+            capture_hw_frame_gate_open();
+        }
+
         /* Right after an early encode the next frame is usually coming in
          * already; start on it instead of waiting for it to land. Once per
          * encode, so the turns that skip a frame still wait for one. */
@@ -473,8 +506,10 @@ void capture_loop_run(capture_ctx_t *c)
             /* Drop stale completions; done_fb always points at the newest completed frame. */
         }
         /* The next frame lands while this one is worked on (M5Stack; a no-op
-         * elsewhere). */
-        capture_hw_frame_gate_open();
+         * elsewhere). Idle, it waits for the loop to ask. */
+        if (!idle) {
+            capture_hw_frame_gate_open();
+        }
 
         if (c->ready_fb_idx < 0) {
             continue; /* no frame has completed yet */

@@ -44,6 +44,7 @@ enum {
                                  mask settings of one group as a table: a row per
                                  bit, a column per setting. */
     KVM_SF_ASCII = 1u << 7,   /**< a STR of printable ASCII only (0x20-0x7e) */
+    KVM_SF_LINES = 1u << 8,   /**< a STR of several lines: the console shows a text box */
 };
 
 typedef struct {
@@ -62,7 +63,7 @@ typedef struct {
     const char *def_str;        /**< STR only */
     uint16_t max_len;           /**< STR only, excluding the terminator */
     int8_t requires_cap;        /**< kvm_cap_t, or -1 when always applicable */
-    uint8_t flags;              /**< KVM_SF_* */
+    uint16_t flags;             /**< KVM_SF_* */
     const char *visible_key;    /**< when non-NULL, the console shows this setting only
                                      while setting[visible_key] equals @p visible_val
                                      (or differs from it, with KVM_SF_SHOW_NE), and only

@@ -391,6 +391,32 @@ bool video_frame_upload_active(void)
     return active;
 }
 
+static int s_watching[VIDEO_WATCH_KINDS];
+
+void video_frame_watch(video_watch_t kind, int delta)
+{
+    if ((unsigned)kind >= VIDEO_WATCH_KINDS) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_viewer_mu);
+    s_watching[kind] += delta;
+    if (s_watching[kind] < 0) {
+        s_watching[kind] = 0;
+    }
+    taskEXIT_CRITICAL(&s_viewer_mu);
+}
+
+int video_frame_watching(video_watch_t kind)
+{
+    if ((unsigned)kind >= VIDEO_WATCH_KINDS) {
+        return 0;
+    }
+    taskENTER_CRITICAL(&s_viewer_mu);
+    const int n = s_watching[kind];
+    taskEXIT_CRITICAL(&s_viewer_mu);
+    return n;
+}
+
 int video_frame_viewer_count(void)
 {
     int n;

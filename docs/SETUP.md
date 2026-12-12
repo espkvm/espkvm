@@ -128,6 +128,12 @@ imported. WireGuard is a split tunnel - it makes its
 own key on the device and shows the public half in the VPN tab, to register on
 your hub.
 
+**Import a .conf**, under the WireGuard fields, takes the file a WireGuard server gives a client: paste it or pick it, and the device fills in its address, keys, endpoint and keepalive. The device keeps the private key from the file, so register nothing new on the server. Lines it does not use, such as `DNS` and `AllowedIPs` (only the tunnel's own subnet goes through it), are listed under the box. If the file has more than one peer, the device takes the first.
+
+AmneziaWG works on the same client, for servers made with the Amnezia app or amneziawg-go, versions 1.0 to 3.1. Its extra lines (`Jc`, `Jmin`, `Jmax`, `S1` to `S4`, `H1` to `H4`, `I1` to `I5`) go into **AmneziaWG options**, one per line, and `HeaderProtectionKey` into **Header protection key**. A .conf import fills both. With them empty the tunnel is plain WireGuard. The pill at the top of the console says AmneziaWG while it is in use.
+
+If the tunnel does not start, the VPN tab says why: an endpoint that does not resolve, a key that is not valid, an AmneziaWG option the device does not take. A tunnel that is already up keeps its old settings until the new ones are right.
+
 Tailscale does not need an auth key. Turn it on with the key field empty and the VPN tab shows **Sign in to Tailscale**: the link opens Tailscale's page, you approve the device with your account, and it joins a few seconds later. An auth key still works the same way as before, for a device you set up without a browser. **Log out of the tailnet** makes the device forget its keys, so the next start asks again. It works only from the local network: over Tailscale itself it is refused, because nobody could then reach the sign-in link.
 
 A self-hosted Headscale server works too. Put its address in **Control server**, with `http://` in front for a server without TLS and the port in the address if it is not the default one, and give the device a Headscale auth key (`hskey-auth-...`). I run it against Headscale 0.29.

@@ -257,3 +257,11 @@ CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 
 # Serve the Let's Encrypt certificate to clients that ask for the tailnet name (SNI)
 CONFIG_ESP_HTTPS_SERVER_CERT_SELECT_HOOK=y
+
+# The 7-inch DSI screen keeps its picture while the flash is written (an update):
+# without this the panel's DMA stops with the cache and the screen flashes white.
+# The capture shares that DMA interrupt, and a shared interrupt takes one set of
+# flags, so it is cache safe too. components/video_pipeline/linker.lf has the
+# one function IDF leaves in flash for it.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
+CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE=y

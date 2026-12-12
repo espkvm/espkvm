@@ -218,30 +218,7 @@ static bool dispatch(const char *name, const char *action, const char *arg, cons
         /* The target's USB drive: arg is a file in the card's root, "@rescue",
            or empty to take the medium out. The same setting the Media panel
            sets, so the console shows it at once and it outlives a restart. */
-        const char *img = arg ? arg : "";
-        if (!kvm_setting_bool("msc_enable")) {
-            snprintf(why, why_len, "virtual media is off");
-            return false;
-        }
-        if (strcmp(img, "@rescue") == 0) {
-            kvm_rescue_t r;
-            kvm_storage_rescue_status(&r);
-            if (!r.has_image) {
-                snprintf(why, why_len, "no rescue image");
-                return false;
-            }
-        } else if (img[0]) {
-            uint64_t size;
-            if (img[0] == '@' || strpbrk(img, "/\\") ||
-                kvm_storage_file_size(img, &size) != ESP_OK) {
-                snprintf(why, why_len, "no such image");
-                return false;
-            }
-        }
-        ok = kvm_setting_set_str("msc_image", img) == ESP_OK;
-        if (!ok) {
-            snprintf(why, why_len, "could not save");
-        }
+        ok = kvm_storage_choose_image(arg, why, why_len);
     } else if (strcmp(action, "menu") == 0) {
         kvm_menu_open();
     } else if (strcmp(action, "displaypage") == 0) {

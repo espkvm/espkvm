@@ -680,6 +680,9 @@ esp_err_t api_system_info_get(httpd_req_t *req)
     kvm_ts_status(&ts);
     kvm_wg_status_t wg;
     kvm_wg_status(&wg);
+    /* The error quotes a line of the operator's own (an AmneziaWG option). */
+    char wg_error_j[2 * sizeof(wg.error) + 1];
+    json_esc(wg.error, wg_error_j, sizeof(wg_error_j));
 
     /*
      * What the active link is, in the terms an operator needs to reach the device
@@ -782,7 +785,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
     nvs_stats_t nvs = {0};
     (void)nvs_get_stats(NULL, &nvs);
 
-    char body[3648];
+    char body[3840];
     int n = snprintf(body, sizeof(body),
                      "{\"project\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
                      "\"boardId\":\"%s\","
@@ -798,7 +801,8 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      "\"ipv6\":%s,\"nameTaken\":{\"lan\":\"%s\",\"tailnet\":\"%s\"},\"usb\":%s},"
                      "\"atx\":{\"enabled\":%s,\"known\":%s,\"on\":%s},"
                      "\"mqtt\":{\"enabled\":%s,\"connected\":%s},"
-                     "\"wg\":{\"enabled\":%s,\"up\":%s,\"address\":\"%s\",\"publicKey\":\"%s\"},"
+                     "\"wg\":{\"enabled\":%s,\"up\":%s,\"address\":\"%s\",\"publicKey\":\"%s\","
+                     "\"awg\":%s,\"error\":\"%s\"},"
                      "\"ts\":{\"enabled\":%s,\"up\":%s,\"address\":\"%s\",\"peers\":%d,"
                      "\"keyExpiry\":%lld,\"keyExpired\":%s},"
                      "\"jiggler\":{\"everyS\":%d,\"nudges\":%u},\"usbPad\":\"%s\","
@@ -829,6 +833,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      atx.power_on ? "true" : "false", mqtt_on ? "true" : "false",
                      mqtt_conn ? "true" : "false", wg.enabled ? "true" : "false",
                      wg.up ? "true" : "false", wg.address, wg.public_key,
+                     wg.awg ? "true" : "false", wg_error_j,
                      ts.enabled ? "true" : "false", ts.up ? "true" : "false", ts.address,
                      ts.peers, (long long)ts.key_expiry, ts.key_expired ? "true" : "false",
                      (int)kvm_setting_int("jiggle_s"),

@@ -47,6 +47,7 @@ idf_component_register(
         esp_mm
         esp_timer
         nvs_flash
+    LDFRAGMENTS "linker.lf"
 )
 
 # capture.c parks the CSI DMA before every deliberate restart; see the comment

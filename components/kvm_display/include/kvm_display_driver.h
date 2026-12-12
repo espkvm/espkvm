@@ -119,7 +119,22 @@ typedef struct {
     uint32_t psram_kb;       /**< free PSRAM, KB */
     uint32_t psram_total_kb; /**< total PSRAM, KB (for a usage bar) */
     uint32_t uptime_s;       /**< seconds since boot */
-    uint8_t viewers;         /**< browsers watching the picture now */
+    uint8_t viewers;         /**< what keeps the encoder running: a recording too */
+    uint8_t watch_browser;   /**< people watching in a browser, on the WebSocket or MJPEG stream */
+    uint8_t watch_webrtc;    /**< ... over WebRTC */
+    uint8_t watch_vnc;       /**< ... with a VNC viewer */
+    /** A newer release, as kvm_display_offer_update() was told, or "". */
+    char update_to[32];
+    /** It can be installed from here: the device may fetch releases itself. */
+    bool update_here;
+    /** The last alert about the target that its picture does not show (a
+        word in its log), for ALERT_S after it came, for a panel with room to
+        show it beside what it shows. @c alert_seq tells a new one from the last;
+        0 for none. */
+    uint32_t alert_seq;
+    char alert_title[24];
+    char alert_body[96];
+    char alert_at[8]; /**< "14:32", or "" while the time is not known */
     /** The USB link to the target: 0 no bus (cable out, target off),
         1 a bus but not enumerated yet, 2 working, 3 the target is asleep. */
     uint8_t usb;
@@ -217,6 +232,8 @@ typedef struct {
      * redraws the whole screen.
      */
     void (*sleep)(void *ctx, bool asleep);
+    /** The panel can offer a new release and install it (a touch screen). */
+    bool offers_updates;
 } kvm_display_driver_t;
 
 /**
@@ -231,6 +248,32 @@ typedef struct {
  *         frame came in time
  */
 esp_err_t kvm_display_picture(uint16_t *dst, int max_w, int max_h, int *w, int *h);
+
+/** The same without a copy, for a panel that reads its frame buffer from
+    memory (MIPI-DSI): @p fn gets the picture in memory order, low byte first,
+    w x h at a stride of w, and it holds still until @p fn returns. @p fn runs
+    on the caller's task, and only on ESP_OK. */
+typedef void (*kvm_display_picture_fn)(const uint16_t *px, int w, int h, void *ctx);
+/** @p area: the part of the screen, in 1/KVM_DISP_AREA_ONE of it, or NULL
+    for all of it. */
+#define KVM_DISP_AREA_ONE 4096
+typedef struct {
+    uint16_t x, y, w, h;
+} kvm_disp_area_t;
+esp_err_t kvm_display_picture_use(int max_w, int max_h, const kvm_disp_area_t *area, kvm_display_picture_fn fn,
+                                  void *ctx);
+
+/** The backlight in percent as the settings want it now: disp_bright, or
+    disp_night during the night hours once the clock is known. */
+int kvm_display_brightness(void);
+
+/** Install the release offered in update_to. ESP_ERR_NOT_FOUND when there
+    is none. */
+esp_err_t kvm_display_install_update(void);
+
+/** For a driver with input of its own (a touch screen): counts as a wake-up,
+    lights a dark screen, and asks for a render now. Any task may call it. */
+void kvm_display_wake_now(void);
 
 #ifdef __cplusplus
 }

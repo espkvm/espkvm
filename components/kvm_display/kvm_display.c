@@ -13,6 +13,7 @@
 
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -31,6 +32,7 @@
 #include "kvm_display_driver.h"
 #include "kvm_ipv6.h"
 #include "kvm_media.h"
+#include "kvm_notify.h"
 #include "kvm_panels.h"
 #include "kvm_settings.h"
 #include "kvm_thermal.h"
@@ -51,6 +53,7 @@ extern const kvm_display_driver_t kvm_display_gc9a01;
 extern const kvm_display_driver_t kvm_display_ssd1315;
 extern const kvm_display_driver_t kvm_display_sh1107;
 extern const kvm_display_driver_t kvm_display_st7789;
+extern const kvm_display_driver_t kvm_display_dsi_ek79007;
 
 static const kvm_display_driver_t *const s_drivers[] = {
     &kvm_display_ssd1306,
@@ -59,6 +62,7 @@ static const kvm_display_driver_t *const s_drivers[] = {
     &kvm_display_ssd1315,
     &kvm_display_sh1107,
     &kvm_display_st7789,
+    &kvm_display_dsi_ek79007,
 };
 
 #define RENDER_TICK_MS 1000 /* how often the driver is handed fresh telemetry */
@@ -89,6 +93,12 @@ static volatile uint32_t s_page_presses;
    lights it again. */
 static volatile int64_t s_wake_us;
 static volatile bool s_dark;
+
+/* The release offered on the screen (kvm_display_offer_update). */
+static portMUX_TYPE s_update_mu = portMUX_INITIALIZER_UNLOCKED;
+static char s_update_to[sizeof(((kvm_display_status_t *)0)->update_to)];
+static kvm_display_install_fn s_install;
+static volatile bool s_offers_updates; /* the attached driver offers releases */
 
 static void wake(void)
 {
@@ -150,6 +160,51 @@ void kvm_display_notice_clear(void)
     xSemaphoreGive(s_notice_lock);
     if (was && s_task) {
         xTaskNotifyGive(s_task);
+    }
+}
+
+/* A notification about the target that the picture does not show (a word
+   in its log) shows on the panel too, beside the screen, not over it. */
+#define ALERT_S 60
+
+static struct {
+    uint32_t seq;
+    int64_t at_us;
+    char title[24], body[96], at[8];
+} s_alert; /* the display task's own */
+
+static void alert_from_notify(kvm_display_status_t *st)
+{
+    static uint32_t s_seen;
+    kvm_notify_ev_t kind;
+    char title[32], body[96];
+    const uint32_t seq = kvm_notify_last(&kind, title, sizeof(title), body, sizeof(body));
+    if (seq != s_seen) {
+        const bool first = s_seen == 0 && seq > 1; /* from before this task looked */
+        s_seen = seq;
+        /* Not what the screen itself shows (a watched phrase, a screen area,
+           a flat screen): whoever stands at the panel sees the picture, and an
+           area that comes and goes kept the header busy for nothing. */
+        if (!first && kind == KVM_NOTIFY_NETLOG) {
+            s_alert.seq = seq;
+            s_alert.at_us = esp_timer_get_time();
+            snprintf(s_alert.title, sizeof(s_alert.title), "%.*s", (int)sizeof(s_alert.title) - 1, title);
+            snprintf(s_alert.body, sizeof(s_alert.body), "%s", body);
+            const time_t now = time(NULL);
+            struct tm tm;
+            localtime_r(&now, &tm);
+            s_alert.at[0] = '\0';
+            if (tm.tm_year >= 2024 - 1900) {
+                strftime(s_alert.at, sizeof(s_alert.at), "%H:%M", &tm);
+            }
+            wake();
+        }
+    }
+    if (s_alert.seq && esp_timer_get_time() - s_alert.at_us < (int64_t)ALERT_S * 1000000) {
+        st->alert_seq = s_alert.seq;
+        memcpy(st->alert_title, s_alert.title, sizeof(st->alert_title));
+        memcpy(st->alert_body, s_alert.body, sizeof(st->alert_body));
+        memcpy(st->alert_at, s_alert.at, sizeof(st->alert_at));
     }
 }
 
@@ -331,6 +386,13 @@ static void gather(kvm_display_status_t *st)
     st->uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
     const int viewers = video_frame_viewer_count();
     st->viewers = (uint8_t)(viewers < 0 ? 0 : viewers > 255 ? 255 : viewers);
+    st->watch_browser = (uint8_t)video_frame_watching(VIDEO_WATCH_BROWSER);
+    st->watch_webrtc = (uint8_t)video_frame_watching(VIDEO_WATCH_WEBRTC);
+    st->watch_vnc = (uint8_t)video_frame_watching(VIDEO_WATCH_VNC);
+    portENTER_CRITICAL(&s_update_mu);
+    memcpy(st->update_to, s_update_to, sizeof(st->update_to));
+    portEXIT_CRITICAL(&s_update_mu);
+    st->update_here = st->update_to[0] && kvm_setting_bool("fw_fetch");
     st->page_presses = s_page_presses;
     const int dwell = (int)kvm_setting_int("disp_dwell");
     st->dwell_s = (uint8_t)(dwell < 0 ? 0 : dwell > 255 ? 255 : dwell);
@@ -343,6 +405,7 @@ static void gather(kvm_display_status_t *st)
     snprintf(st->version, sizeof(st->version), "%s", app ? app->version : "?");
 
     st->notice_pct = -1;
+    alert_from_notify(st);
     take_notice(st);
 }
 
@@ -378,6 +441,7 @@ static void display_task(void *arg)
            orientation changed. Compare panels, not drivers: a new size
            needs re-initialising too. */
         if (ctx && (!want || sel != panel || rotation_changed)) {
+            s_offers_updates = false;
             drv->detach(ctx);
             ctx = NULL;
             s_dark = false;
@@ -407,6 +471,7 @@ static void display_task(void *arg)
                 continue;
             }
             kvm_cap_report(KVM_CAP_DISPLAY, true, NULL);
+            s_offers_updates = drv->offers_updates;
             ESP_LOGI(TAG, "%s attached", drv->label);
         }
 
@@ -429,6 +494,7 @@ static void display_task(void *arg)
              * and retry. Only give up (and re-detect) after several in a row,
              * which is what an actually-unplugged panel looks like. */
             if (++fails >= 5) {
+                s_offers_updates = false;
                 drv->detach(ctx);
                 ctx = NULL;
                 s_dark = false;
@@ -458,6 +524,69 @@ esp_err_t kvm_display_picture(uint16_t *dst, int max_w, int max_h, int *w, int *
     /* Two frame periods at 30 fps and some slack: longer and the panel's
        other pages wait behind a picture that is not coming. */
     return capture_thumbnail(dst, max_w, max_h, true, w, h, 120);
+}
+
+esp_err_t kvm_display_picture_use(int max_w, int max_h, const kvm_disp_area_t *area, kvm_display_picture_fn fn,
+                                  void *ctx)
+{
+    _Static_assert(KVM_DISP_AREA_ONE == CAPTURE_AREA_ONE, "one area unit");
+    _Static_assert(sizeof(kvm_disp_area_t) == sizeof(capture_area_t), "one area");
+    return capture_thumbnail_use(max_w, max_h, (const capture_area_t *)area, 120, fn, ctx);
+}
+
+int kvm_display_brightness(void)
+{
+    const int day = (int)kvm_setting_int("disp_bright");
+    const int night = (int)kvm_setting_int("disp_night");
+    if (night <= 0) {
+        return day;
+    }
+    const time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    if (tm.tm_year < 2024 - 1900) {
+        return day; /* no clock yet */
+    }
+    const int from = (int)kvm_setting_int("disp_night_from"), to = (int)kvm_setting_int("disp_night_to");
+    const int h = tm.tm_hour;
+    const bool dark = from <= to ? h >= from && h < to : h >= from || h < to;
+    return dark ? night : day;
+}
+
+void kvm_display_offer_update(const char *version, kvm_display_install_fn install)
+{
+    portENTER_CRITICAL(&s_update_mu);
+    snprintf(s_update_to, sizeof(s_update_to), "%s", version ? version : "");
+    s_install = install;
+    portEXIT_CRITICAL(&s_update_mu);
+}
+
+bool kvm_display_offers_updates(void)
+{
+    return s_offers_updates;
+}
+
+esp_err_t kvm_display_install_update(void)
+{
+    char v[sizeof(s_update_to)];
+    portENTER_CRITICAL(&s_update_mu);
+    memcpy(v, s_update_to, sizeof(v));
+    const kvm_display_install_fn fn = s_install;
+    portEXIT_CRITICAL(&s_update_mu);
+    if (!v[0] || !fn) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    return fn(v);
+}
+
+/* A driver's own input, a touch: it wakes a dark screen and asks for a
+   render now. */
+void kvm_display_wake_now(void)
+{
+    wake();
+    if (s_task) {
+        xTaskNotifyGive(s_task);
+    }
 }
 
 /* The button on the box (kvm_sched/button.c) can be set to page the display
@@ -547,6 +676,12 @@ void kvm_display_next_page(void)
 
 void kvm_display_toggle(void)
 {
+}
+
+void kvm_display_offer_update(const char *version, kvm_display_install_fn install)
+{
+    (void)version;
+    (void)install;
 }
 
 #endif

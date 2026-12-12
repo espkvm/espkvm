@@ -114,12 +114,43 @@ bool notify_post(const notify_event_t *ev)
     return s_queue && xQueueSend(s_queue, ev, 0) == pdTRUE;
 }
 
+static portMUX_TYPE s_last_mu = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    uint32_t seq;
+    kvm_notify_ev_t kind;
+    char title[32];
+    char body[96];
+} s_last;
+
 void kvm_notify_send(kvm_notify_ev_t kind, const char *title, const char *body, bool want_photo)
 {
     notify_event_t ev = {.op = EV_SEND, .kind = kind, .want_photo = want_photo};
     strlcpy(ev.title, title ? title : "", sizeof(ev.title));
     strlcpy(ev.body, body ? body : "", sizeof(ev.body));
+    portENTER_CRITICAL(&s_last_mu);
+    s_last.seq++;
+    s_last.kind = kind;
+    strlcpy(s_last.title, ev.title, sizeof(s_last.title));
+    strlcpy(s_last.body, ev.body, sizeof(s_last.body));
+    portEXIT_CRITICAL(&s_last_mu);
     (void)notify_post(&ev);
+}
+
+uint32_t kvm_notify_last(kvm_notify_ev_t *kind, char *title, size_t title_cap, char *body, size_t body_cap)
+{
+    portENTER_CRITICAL(&s_last_mu);
+    const uint32_t seq = s_last.seq;
+    if (kind) {
+        *kind = s_last.kind;
+    }
+    if (title && title_cap) {
+        strlcpy(title, s_last.title, title_cap);
+    }
+    if (body && body_cap) {
+        strlcpy(body, s_last.body, body_cap);
+    }
+    portEXIT_CRITICAL(&s_last_mu);
+    return seq;
 }
 
 void kvm_notify_send_clip(const char *path, const char *card_path, const char *caption)

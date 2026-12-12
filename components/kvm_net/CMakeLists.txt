@@ -41,6 +41,7 @@ idf_component_register(
          "ipv6.c"
          "kvm_ts.c"
          "kvm_wg.c"
+         "kvm_awg.c"
          "wifi.c"
          "coproc.c"
          "ecc_wait.c"

@@ -171,6 +171,8 @@ bool capture_read_newest(capture_ctx_t *c, capture_frame_fn_t fn);
 void capture_thumb_tick(capture_ctx_t *c, const void *frame);
 /* The same with nobody watching: reads the newest frame itself. */
 void capture_thumb_idle(capture_ctx_t *c);
+/** A display picture is asked for and not answered yet. */
+bool capture_thumb_wanted(void);
 
 /* A screenshot asked for while H.264 runs is encoded from this frame. Capture
  * task only; costs nothing unless one is waiting. See capture_snapshot.c. */
@@ -218,6 +220,9 @@ void capture_hw_frames_flowing(void);
 void capture_hw_frame_gate_open(void);
 /** Close the bridge as each frame lands, from now on (true) or no longer (false). */
 void capture_hw_frame_gate_set(bool on);
+/** Frames are let in only when the loop opens the gate for one. */
+void capture_hw_idle(bool idle);
+bool capture_hw_gate_closed(void);
 /** esp_timer time the gate was last opened. */
 int64_t capture_hw_gate_opened_us(void);
 /** esp_timer time the last frame landed. */
