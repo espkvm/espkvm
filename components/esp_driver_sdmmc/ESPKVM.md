@@ -17,5 +17,9 @@ It overrides the IDF component of the same name. Changes are marked `espkvm:`.
   keeps the controller's host divider and sets its speed with its own card
   divider only. The host divider is shared, so the microSD and the WiFi chip
   used to change each other's clock.
+- `sd_host_sdmmc.c`: an interrupt that comes after the last command's slot was
+  removed (the probe of an empty microSD slot) still passes on the WiFi chip's
+  SDIO interrupt. It was cleared and dropped, and the WiFi reader waited for the
+  next one with packets sitting in the chip.
 
 Re-check each against upstream when IDF is bumped.

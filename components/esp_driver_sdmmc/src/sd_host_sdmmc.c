@@ -870,10 +870,23 @@ static void sd_host_isr(void *arg)
     sd_host_sdmmc_slot_t *slot = ctlr->slot[ctlr->cur_slot_id];
 
     if (slot == NULL) {
+        /* espkvm: the last command went to a slot that is gone now (the microSD
+         * probe of an empty slot). A Wi-Fi chip on the other slot may still be
+         * signalling: clearing its interrupt here left its reader waiting with
+         * packets in the chip. Pass the SDIO interrupt on as below. */
+        const uint32_t io_mask = SDMMC_INTMASK_IO_SLOT1 | SDMMC_INTMASK_IO_SLOT0;
         uint32_t pending = sdmmc_ll_get_intr_status(ctlr->hal.dev);
         uint32_t dma_pending = sdmmc_ll_get_idsts_interrupt_raw(ctlr->hal.dev);
-        sdmmc_ll_clear_interrupt(ctlr->hal.dev, pending);
+        sdmmc_ll_clear_interrupt(ctlr->hal.dev, pending & ~io_mask);
         sdmmc_ll_clear_idsts_interrupt(ctlr->hal.dev, dma_pending);
+        if (pending & io_mask) {
+            int woken = pdFALSE;
+            sdmmc_ll_enable_interrupt(ctlr->hal.dev, pending & io_mask, false);
+            xSemaphoreGiveFromISR(ctlr->io_intr_sem, &woken);
+            if (woken == pdTRUE) {
+                portYIELD_FROM_ISR();
+            }
+        }
         return;
     }
 

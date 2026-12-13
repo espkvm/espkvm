@@ -4,6 +4,12 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.99.1] - 2026-12-13
+
+### Fixed
+
+- Wi-Fi answered seconds late or not at all on boards whose Wi-Fi chip shares the SD controller with the microSD slot, when no card was in the slot (#117). Every 5 seconds the device checks the empty slot for a card, and right after that check the Wi-Fi chip's "packet waiting" signal was thrown away, so packets sat in the chip until something else went out.
+
 ## [0.99.0] - 2026-12-12
 
 ### Added
