@@ -409,7 +409,7 @@ static void gather(kvm_display_status_t *st)
     take_notice(st);
 }
 
-/* Both turn settings in one number: the OLEDs' upside down and the colour
+/* Both turn settings in one number: upside down (OLEDs, the DSI panel) and the colour
    panels' quarter turns. A change to either re-initialises the panel. */
 static int32_t rotation(void)
 {
@@ -532,6 +532,18 @@ esp_err_t kvm_display_picture_use(int max_w, int max_h, const kvm_disp_area_t *a
     _Static_assert(KVM_DISP_AREA_ONE == CAPTURE_AREA_ONE, "one area unit");
     _Static_assert(sizeof(kvm_disp_area_t) == sizeof(capture_area_t), "one area");
     return capture_thumbnail_use(max_w, max_h, (const capture_area_t *)area, 120, fn, ctx);
+}
+
+esp_err_t kvm_display_picture_ask(int max_w, int max_h, const kvm_disp_area_t *area, const kvm_disp_dst_t *dst)
+{
+    _Static_assert(sizeof(kvm_disp_dst_t) == sizeof(capture_thumb_dst_t), "one destination");
+    /* Not waiting: someone else's picture is a reason to skip, not to stall. */
+    return capture_thumbnail_ask(max_w, max_h, (const capture_area_t *)area, (const capture_thumb_dst_t *)dst, 0);
+}
+
+esp_err_t kvm_display_picture_take(uint32_t timeout_ms, kvm_display_picture_fn fn, void *ctx)
+{
+    return capture_thumbnail_take(timeout_ms, fn, ctx);
 }
 
 int kvm_display_brightness(void)

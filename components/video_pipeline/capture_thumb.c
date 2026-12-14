@@ -24,6 +24,7 @@
 #include "esp_private/esp_cache_private.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -37,12 +38,76 @@ static int s_max_w, s_max_h; /* the box asked for */
 static capture_area_t s_area; /* and the part of the frame */
 static int s_w, s_h;         /* what came out */
 static esp_err_t s_err;
+static capture_thumb_dst_t s_dst; /* where the caller wants it, if s_has_dst */
+static bool s_has_dst;
+static bool s_placed; /* the answer went to s_dst */
+static bool s_busy;   /* the capture task is on it: wait, do not drop */
+/* Asked for this often or more, the pictures are a stream: the frames keep
+   coming in, and the next picture is the next frame done, not a frame let in
+   for it (two frame times at 30 Hz). */
+#define STREAM_US 120000
+static int64_t s_ask_us, s_ask_gap_us;
 
 static ppa_client_handle_t s_ppa;
 static uint16_t *s_buf; /* the PPA's output, RGB565 */
 static size_t s_buf_len;
 
-static esp_err_t scale(capture_ctx_t *c, const void *frame, int max_w, int max_h, capture_area_t a)
+static ppa_srm_oper_config_t srm_in(capture_ctx_t *c, const void *frame, int bx, int by, int bw, int bh, int s16)
+{
+    const capture_pixfmt_t *pf = capture_pixfmt();
+    return (ppa_srm_oper_config_t){
+        .in = {.buffer = frame,
+               .pic_w = c->hres,
+               .pic_h = c->vres,
+               .block_w = bw,
+               .block_h = bh,
+               .block_offset_x = bx,
+               .block_offset_y = by,
+               .srm_cm = pf->bpp == 16 ? PPA_SRM_COLOR_MODE_YUV422_UYVY : PPA_SRM_COLOR_MODE_RGB888,
+               .yuv_range = pf->full_range ? PPA_COLOR_RANGE_FULL : PPA_COLOR_RANGE_LIMIT,
+               .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601},
+        .scale_x = s16 / 16.0f,
+        .scale_y = s16 / 16.0f,
+        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+}
+
+/* Straight into the caller's frame buffer, turned there if asked: no copy
+   after. */
+static esp_err_t scale_into(const void *frame, capture_ctx_t *c, int bx, int by, int bw, int bh, int s16,
+                            const capture_thumb_dst_t *dst)
+{
+    const int x = dst->turned ? dst->stride - dst->x - dst->w : dst->x;
+    const int y = dst->turned ? dst->rows - dst->y - dst->h : dst->y;
+    ppa_srm_oper_config_t srm = srm_in(c, frame, bx, by, bw, bh, s16);
+    srm.out = (ppa_out_pic_blk_config_t){.buffer = dst->buf,
+                                         .buffer_size = dst->len,
+                                         .pic_w = dst->stride,
+                                         .pic_h = dst->rows,
+                                         .block_offset_x = x,
+                                         .block_offset_y = y,
+                                         .srm_cm = PPA_SRM_COLOR_MODE_RGB565};
+    srm.rotation_angle = dst->turned ? PPA_SRM_ROTATION_ANGLE_180 : PPA_SRM_ROTATION_ANGLE_0;
+    /* The PPA driver drops the cache over these rows before it writes: what
+       the CPU drew there beside the picture goes to memory first. */
+    uint16_t *rows = dst->buf + (size_t)y * dst->stride;
+    const size_t len = (size_t)dst->h * dst->stride * 2u;
+    esp_err_t err = esp_cache_msync(rows, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    if (err == ESP_OK) {
+        err = ppa_do_scale_rotate_mirror(s_ppa, &srm);
+    }
+    if (err == ESP_OK) {
+        err = esp_cache_msync(rows, len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        s_w = dst->w;
+        s_h = dst->h;
+        s_placed = true;
+    }
+    return err;
+}
+
+static esp_err_t scale(capture_ctx_t *c, const void *frame, int max_w, int max_h, capture_area_t a,
+                       const capture_thumb_dst_t *dst)
 {
     if (!s_ppa) {
         const ppa_client_config_t cfg = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1};
@@ -73,10 +138,17 @@ static esp_err_t scale(capture_ctx_t *c, const void *frame, int max_w, int max_h
     if (w < 1 || h < 1 || w > max_w || h > max_h) {
         return ESP_ERR_INVALID_SIZE;
     }
+    if (dst && (w != dst->w || h != dst->h)) {
+        dst = NULL; /* the caller's box is for another size */
+    }
 
     size_t align = 64;
     (void)esp_cache_get_alignment(MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA, &align);
     align = align ? align : 64;
+    s_placed = false;
+    if (dst) {
+        return scale_into(frame, c, bx, by, bw, bh, s16, dst);
+    }
     /* Sized to this picture, and made smaller again when a large one is no
        longer asked for: a full-screen picture on a big panel is over a
        megabyte of PSRAM. */
@@ -91,28 +163,9 @@ static esp_err_t scale(capture_ctx_t *c, const void *frame, int max_w, int max_h
         s_buf_len = need;
     }
 
-    const capture_pixfmt_t *pf = capture_pixfmt();
-    ppa_srm_oper_config_t srm = {
-        .in = {.buffer = frame,
-               .pic_w = c->hres,
-               .pic_h = c->vres,
-               .block_w = bw,
-               .block_h = bh,
-               .block_offset_x = bx,
-               .block_offset_y = by,
-               .srm_cm = pf->bpp == 16 ? PPA_SRM_COLOR_MODE_YUV422_UYVY : PPA_SRM_COLOR_MODE_RGB888,
-               .yuv_range = pf->full_range ? PPA_COLOR_RANGE_FULL : PPA_COLOR_RANGE_LIMIT,
-               .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601},
-        .out = {.buffer = s_buf,
-                .buffer_size = s_buf_len,
-                .pic_w = w,
-                .pic_h = h,
-                .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
-        .scale_x = s16 / 16.0f,
-        .scale_y = s16 / 16.0f,
-        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
-        .mode = PPA_TRANS_MODE_BLOCKING,
-    };
+    ppa_srm_oper_config_t srm = srm_in(c, frame, bx, by, bw, bh, s16);
+    srm.out = (ppa_out_pic_blk_config_t){.buffer = s_buf, .buffer_size = s_buf_len, .pic_w = w, .pic_h = h,
+                                         .srm_cm = PPA_SRM_COLOR_MODE_RGB565};
     esp_err_t err = ppa_do_scale_rotate_mirror(s_ppa, &srm);
     if (err == ESP_OK) {
         /* Written by DMA: drop whatever the cache holds of the old picture. */
@@ -129,17 +182,21 @@ void capture_thumb_tick(capture_ctx_t *c, const void *frame)
     const bool wanted = s_wanted;
     const int max_w = s_max_w, max_h = s_max_h;
     const capture_area_t area = s_area;
+    const capture_thumb_dst_t dst = s_dst;
+    const bool has_dst = s_has_dst;
+    s_busy = wanted;
     portEXIT_CRITICAL(&s_mu);
     if (!wanted) {
         return;
     }
-    const esp_err_t err = scale(c, frame, max_w, max_h, area);
+    const esp_err_t err = scale(c, frame, max_w, max_h, area, has_dst ? &dst : NULL);
     if (err != ESP_OK) {
         ESP_LOGW(CAPTURE_LOG_TAG, "display picture: %s", esp_err_to_name(err));
     }
     portENTER_CRITICAL(&s_mu);
     const bool still = s_wanted; /* the caller may have given up meanwhile */
     s_wanted = false;
+    s_busy = false;
     s_err = err;
     portEXIT_CRITICAL(&s_mu);
     if (still) {
@@ -149,8 +206,9 @@ void capture_thumb_tick(capture_ctx_t *c, const void *frame)
 
 bool capture_thumb_wanted(void)
 {
+    const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_mu);
-    const bool wanted = s_wanted;
+    const bool wanted = s_wanted || (s_ask_gap_us < STREAM_US && now - s_ask_us < STREAM_US);
     portEXIT_CRITICAL(&s_mu);
     return wanted;
 }
@@ -165,16 +223,21 @@ void capture_thumb_idle(capture_ctx_t *c)
     }
 }
 
-esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area, uint32_t timeout_ms,
-                                capture_thumb_fn fn, void *ctx)
+esp_err_t capture_thumbnail_ask(int max_w, int max_h, const capture_area_t *area, const capture_thumb_dst_t *dst,
+                                uint32_t timeout_ms)
 {
     static const capture_area_t k_whole = {0, 0, CAPTURE_AREA_ONE, CAPTURE_AREA_ONE};
-    if (max_w < 1 || max_h < 1 || !fn) {
+    if (max_w < 1 || max_h < 1) {
         return ESP_ERR_INVALID_ARG;
     }
     area = area ? area : &k_whole;
     if (area->w < 1 || area->h < 1 || area->x + area->w > CAPTURE_AREA_ONE ||
         area->y + area->h > CAPTURE_AREA_ONE) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (dst && (!dst->buf || dst->w < 1 || dst->h < 1 || dst->x < 0 || dst->y < 0 ||
+                dst->x + dst->w > dst->stride || dst->y + dst->h > dst->rows ||
+                (size_t)dst->stride * dst->rows * 2u > dst->len)) {
         return ESP_ERR_INVALID_ARG;
     }
 #if CAPTURE_YUV_CODE
@@ -205,24 +268,53 @@ esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area
     s_max_w = max_w;
     s_max_h = max_h;
     s_area = *area;
+    s_has_dst = dst != NULL;
+    if (dst) {
+        s_dst = *dst;
+    }
     s_wanted = true;
+    const int64_t now = esp_timer_get_time();
+    s_ask_gap_us = now - s_ask_us;
+    s_ask_us = now;
     portEXIT_CRITICAL(&s_mu);
+    return ESP_OK;
+}
 
+esp_err_t capture_thumbnail_take(uint32_t timeout_ms, capture_thumb_fn fn, void *ctx)
+{
     esp_err_t err = ESP_ERR_TIMEOUT;
-    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(fn ? timeout_ms : 0)) == pdTRUE) {
         err = s_err;
     } else {
         portENTER_CRITICAL(&s_mu);
-        s_wanted = false;
+        const bool busy = s_busy;
+        if (!busy) {
+            s_wanted = false; /* given up before the capture task started */
+        }
         portEXIT_CRITICAL(&s_mu);
+        /* Started: the PPA may be writing into the caller's buffer, so the
+           caller may not have it back before it is done. */
+        if (busy && xSemaphoreTake(s_done, pdMS_TO_TICKS(500)) == pdTRUE) {
+            err = s_err;
+        }
     }
-    if (err == ESP_OK) {
+    if (err == ESP_OK && fn) {
         /* The buffer is only written while a request is out, and this one
            has been answered, so it holds still until s_one is given back. */
-        fn(s_buf, s_w, s_h, ctx);
+        fn(s_placed ? NULL : s_buf, s_w, s_h, ctx);
     }
     xSemaphoreGive(s_one);
-    return err;
+    return fn ? err : ESP_OK;
+}
+
+esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area, uint32_t timeout_ms,
+                                capture_thumb_fn fn, void *ctx)
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const esp_err_t err = capture_thumbnail_ask(max_w, max_h, area, NULL, timeout_ms);
+    return err == ESP_OK ? capture_thumbnail_take(timeout_ms, fn, ctx) : err;
 }
 
 typedef struct {
@@ -293,6 +385,25 @@ esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area
     (void)max_w;
     (void)max_h;
     (void)area;
+    (void)timeout_ms;
+    (void)fn;
+    (void)ctx;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t capture_thumbnail_ask(int max_w, int max_h, const capture_area_t *area, const capture_thumb_dst_t *dst,
+                                uint32_t timeout_ms)
+{
+    (void)max_w;
+    (void)max_h;
+    (void)area;
+    (void)dst;
+    (void)timeout_ms;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t capture_thumbnail_take(uint32_t timeout_ms, capture_thumb_fn fn, void *ctx)
+{
     (void)timeout_ms;
     (void)fn;
     (void)ctx;

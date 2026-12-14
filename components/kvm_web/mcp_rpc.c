@@ -49,6 +49,21 @@ const mcp_tool_t mcp_tools[] = {
      "How the KVM and its target are doing: video mode, codec, firmware, temperature, device "
      "profile.",
      NO_ARGS},
+    {"list_virtual_media", 0,
+     "The USB drive the KVM gives the target: whether it is on, which image is in it, and the "
+     "images to choose from (files on the microSD card, the rescue image in flash, an image at "
+     "a URL).",
+     NO_ARGS},
+    {"select_virtual_media", SCOPE_INPUT,
+     "Put an image in the target's USB drive, or take it out. A .iso shows up as a CD-ROM, "
+     "other files as a disk. The target sees the new medium at once, as if a stick was swapped: "
+     "restart it to boot from it.",
+     "{\"type\":\"object\",\"properties\":{"
+     "\"image\":{\"type\":\"string\",\"description\":\"a file name as list_virtual_media shows it, "
+     "rescue for the rescue image, or none to take the medium out\"},"
+     "\"url\":{\"type\":\"string\",\"description\":\"instead of image: an http:// or https:// link "
+     "to an image, read as the target asks for it, without copying it. The server must answer "
+     "Range requests\"}}}"},
     {"press_key", SCOPE_INPUT,
      "Press one key on the target, with modifiers held, then let go.",
      "{\"type\":\"object\",\"properties\":{"

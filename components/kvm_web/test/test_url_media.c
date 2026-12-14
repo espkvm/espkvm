@@ -832,8 +832,29 @@ static void first_selects_alone(void (**hook)(void), const char *left_in)
     CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* What the image list and Redfish show of msc_url: never a password. */
+static void shown_url(void)
+{
+    char out[160];
+    kvm_url_media_shown("https://nas.lan/iso/debian.iso?token=abc#x", out, sizeof(out));
+    CHECK(strcmp(out, "https://nas.lan/iso/debian.iso") == 0);
+    kvm_url_media_shown("https://bob:secret@nas.lan/a.iso", out, sizeof(out));
+    CHECK(strcmp(out, "https://nas.lan/a.iso") == 0);
+    /* A '/' in the password ended the host part early and left it on show. */
+    kvm_url_media_shown("https://bob:se/cr@et@nas.lan/a.iso", out, sizeof(out));
+    CHECK(strcmp(out, "https://nas.lan/a.iso") == 0);
+    /* Cut short only after the password is out. */
+    char url[400];
+    snprintf(url, sizeof(url), "https://bob:%0300d@nas.lan/a.iso", 7);
+    kvm_url_media_shown(url, out, sizeof(out));
+    CHECK(strcmp(out, "https://nas.lan/a.iso") == 0);
+    kvm_url_media_shown("", out, sizeof(out));
+    CHECK(out[0] == '\0');
+}
+
 int main(void)
 {
+    shown_url();
     alarm(60);
     /* The first waits on the second's select lock... */
     first_selects_alone(&s_on_create_mutex, "a.iso");

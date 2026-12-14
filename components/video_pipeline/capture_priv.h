@@ -171,7 +171,8 @@ bool capture_read_newest(capture_ctx_t *c, capture_frame_fn_t fn);
 void capture_thumb_tick(capture_ctx_t *c, const void *frame);
 /* The same with nobody watching: reads the newest frame itself. */
 void capture_thumb_idle(capture_ctx_t *c);
-/** A display picture is asked for and not answered yet. */
+/** A display picture is asked for and not answered yet, or the pictures
+    come as a stream and the next is near. */
 bool capture_thumb_wanted(void);
 
 /* A screenshot asked for while H.264 runs is encoded from this frame. Capture

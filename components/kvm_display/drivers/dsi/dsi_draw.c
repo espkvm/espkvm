@@ -62,6 +62,8 @@ static const dsi_box_t k_thumb = {24, 70, DSI_THUMB_W, DSI_THUMB_H};
 #define SLIDER_H 56
 
 static uint16_t *s_fb;
+/* Upside down: x and y run from the far corner of the buffer. */
+static bool s_turned;
 
 /* ------------------------------------------------------------- primitives */
 
@@ -83,6 +85,10 @@ static void fill(int x, int y, int w, int h, uint16_t c)
     }
     if (w <= 0 || h <= 0) {
         return;
+    }
+    if (s_turned) {
+        x = W - x - w;
+        y = H - y - h;
     }
     for (int r = 0; r < h; r++) {
         uint16_t *p = s_fb + (y + r) * W + x;
@@ -229,11 +235,14 @@ static int text_clip(const dsi_font_t *f, int x, int y, const char *s, uint16_t 
             if (py < 0 || py >= H) {
                 continue;
             }
-            uint16_t *row = s_fb + py * W;
+            uint16_t *row = s_fb + (s_turned ? H - 1 - py : py) * W;
             for (int i = 0; i < g->w; i++) {
-                const int px = x + g->left + i;
+                int px = x + g->left + i;
                 if (px < 0 || px >= W) {
                     continue;
+                }
+                if (s_turned) {
+                    px = W - 1 - px;
                 }
                 const uint8_t b = bits[r * stride + i / 2];
                 const int a = (i & 1) ? (b & 0x0f) : (b >> 4);
@@ -252,11 +261,24 @@ static int text(const dsi_font_t *f, int x, int y, const char *s, uint16_t c, in
     return text_clip(f, x, y, s, c, align, W);
 }
 
+/* A negative @p stride: @p src runs backwards (see dsi_at). */
 static void blit(int x, int y, const uint16_t *src, int w, int h, int stride)
 {
     for (int r = 0; r < h; r++) {
-        if (y + r >= 0 && y + r < H) {
-            memcpy(s_fb + (y + r) * W + x, src + r * stride, (size_t)w * 2);
+        if (y + r < 0 || y + r >= H) {
+            continue;
+        }
+        const uint16_t *from = src + r * stride;
+        if (!s_turned) {
+            memcpy(s_fb + (y + r) * W + x, from, (size_t)w * 2);
+        } else if (stride < 0) {
+            /* From one turned buffer to another: the row is already turned. */
+            memcpy(s_fb + (H - 1 - y - r) * W + (W - x - w), from - (w - 1), (size_t)w * 2);
+        } else {
+            uint16_t *to = s_fb + (H - 1 - y - r) * W + (W - 1 - x);
+            for (int i = 0; i < w; i++) {
+                to[-i] = from[i];
+            }
         }
     }
 }
@@ -266,7 +288,7 @@ static void sheet(void)
 {
     /* Row by row from rows made once: the frame buffer is in PSRAM, where
        a line drawn down the screen costs a cache miss for every pixel. */
-    static uint16_t plain[W], fine[W], coarse[W];
+    static uint16_t plain[W], turned[W], fine[W], coarse[W];
     if (!plain[0]) {
         /* The rows across are drawn over the lines down. x 0 is no line,
            and C_BG there marks the rows made. */
@@ -275,10 +297,13 @@ static void sheet(void)
             fine[x] = C_G1;
             coarse[x] = C_G2;
         }
+        for (int x = 0; x < W; x++) {
+            turned[x] = plain[W - 1 - x];
+        }
     }
     for (int y = 0; y < H; y++) {
-        const uint16_t *row = y == 0 || y % 20 ? plain : y % 100 == 0 ? coarse : fine;
-        memcpy(s_fb + y * W, row, sizeof(plain));
+        const uint16_t *row = y == 0 || y % 20 ? (s_turned ? turned : plain) : y % 100 == 0 ? coarse : fine;
+        memcpy(s_fb + (s_turned ? H - 1 - y : y) * W, row, sizeof(plain));
     }
     frame(8, 8, W - 16, H - 16, 1, C_LINE);
 }
@@ -1251,6 +1276,21 @@ void dsi_blit(uint16_t *fb, const dsi_box_t *at, const uint16_t *px, int stride)
 {
     s_fb = fb;
     blit(at->x, at->y, px, at->w, at->h, stride);
+}
+
+void dsi_set_turned(bool turned)
+{
+    s_turned = turned;
+}
+
+const uint16_t *dsi_at(const uint16_t *fb, int x, int y, int *stride)
+{
+    if (s_turned) {
+        *stride = -W;
+        return fb + (H - 1 - y) * W + (W - 1 - x);
+    }
+    *stride = W;
+    return fb + y * W + x;
 }
 
 static bool in_box(const dsi_box_t *b, int x, int y)

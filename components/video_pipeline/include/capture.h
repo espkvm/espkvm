@@ -192,6 +192,35 @@ typedef struct {
 esp_err_t capture_thumbnail_use(int max_w, int max_h, const capture_area_t *area, uint32_t timeout_ms,
                                 capture_thumb_fn fn, void *ctx);
 
+/** Where the PPA may put the picture itself: a box in a frame buffer of
+    stride x rows pixels, turned through 180 degrees if @p turned (the box is
+    then counted from the far corner). */
+typedef struct {
+    uint16_t *buf;
+    size_t len;
+    int stride, rows;
+    int x, y, w, h;
+    bool turned;
+} capture_thumb_dst_t;
+
+/**
+ * capture_thumbnail_use in two halves, so that the wait for a frame runs
+ * while the caller does something else. Ask, then take on the same task.
+ *
+ * With @p dst, a picture that comes out exactly dst->w x dst->h is written
+ * there, and capture_thumbnail_take calls @p fn with px NULL. Any other size
+ * comes in the capture's own buffer, as with capture_thumbnail_use. dst must
+ * not be touched until the take.
+ *
+ * @p timeout_ms is how long to wait for another caller's request to finish.
+ */
+esp_err_t capture_thumbnail_ask(int max_w, int max_h, const capture_area_t *area, const capture_thumb_dst_t *dst,
+                                uint32_t timeout_ms);
+
+/** The answer to capture_thumbnail_ask, within @p timeout_ms. @p fn NULL
+    drops it. A PPA already writing is waited for either way. */
+esp_err_t capture_thumbnail_take(uint32_t timeout_ms, capture_thumb_fn fn, void *ctx);
+
 /**
  * Open a persistent JPEG path for one VNC viewer. The returned bytes remain
  * valid until the next call; the caller must send them before asking again.

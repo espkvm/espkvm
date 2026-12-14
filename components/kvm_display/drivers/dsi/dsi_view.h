@@ -138,7 +138,9 @@ typedef struct {
     char media_in[64]; /* what the drive holds now, as msc_image says */
 
     /* The picture: pic_w x pic_h at a stride of pic_stride pixels, or pic_w 0
-       for none yet. pic_age_s is how old it is. */
+       for none yet. A negative stride is a picture read back from a turned
+       frame buffer (dsi_at): its rows and pixels both run backwards.
+       pic_age_s is how old it is. */
     const uint16_t *pic;
     int pic_w, pic_h, pic_stride;
     int pic_age_s;
@@ -153,6 +155,14 @@ void dsi_draw(uint16_t *fb, const dsi_view_t *v, dsi_box_t *pic_box);
 /* Only the picture, @p at->w x @p at->h from @p px at a stride of @p stride,
    into a frame that already has the rest. */
 void dsi_blit(uint16_t *fb, const dsi_box_t *at, const uint16_t *px, int stride);
+
+/* Upside down: every drawing goes in turned through 180 degrees. Set it
+   before drawing, and draw whole frames after a change. */
+void dsi_set_turned(bool turned);
+
+/* Where pixel (@p x, @p y) of a drawn frame sits in @p fb, and the stride to
+   read the rows from there, for dsi_blit or pic. */
+const uint16_t *dsi_at(const uint16_t *fb, int x, int y, int *stride);
 
 /* The screen @p v shows: -1 a notice, -2 the setup hotspot, else its tab. */
 int dsi_screen(const dsi_view_t *v);

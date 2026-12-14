@@ -20,6 +20,10 @@
  *  - Drawing the whole screen is about 50 ms of PSRAM writes, so it is drawn
  *    once a second or on a touch, and the frames between change only the
  *    picture.
+ *  - The next picture is asked for as soon as a frame is shown, and the PPA
+ *    writes it straight into the buffer drawn next (turned there if need be):
+ *    the wait for a captured frame runs while this task sleeps, and a frame
+ *    between snapshots costs about 40 ms instead of 130.
  *
  * The touch has its own task, which only notes what was touched, acts on a
  * tap and wakes the display task; drawing stays with the display task, as for
@@ -76,7 +80,7 @@
 /* Every picture is another read of a whole captured frame from PSRAM, the
    encoder's bottleneck: at 1080p H.264, 2-3 small pictures a second cost the
    stream about 2 frames a second. So far fewer while anyone watches. */
-#define PICTURE_MS 100         /* the full-size picture, 10 frames a second */
+#define PICTURE_MS 50          /* the full-size picture, up to 20 frames a second */
 #define PICTURE_WATCHED_MS 200 /* ... with a viewer */
 #define THUMB_MS 200           /* the small one on the status tab */
 #define THUMB_WATCHED_MS 1000
@@ -127,6 +131,16 @@ typedef struct {
     int64_t render_at_us;
     int64_t pic_at_us;
     esp_err_t pic_err;
+    bool turned; /* disp_rotate_180, as attached */
+
+    /* The next picture, asked for as soon as a frame is shown: the PPA puts
+       it straight into buffer pre_back, at pre_box, while the display task
+       waits for the next frame time. */
+    bool pre_out;
+    int pre_back, pre_screen;
+    uint32_t pre_gen;
+    dsi_box_t pre_box;
+    kvm_disp_area_t pre_area;
 
     /* The picture as a touchpad, for the relative mouse: see picture_touch. */
     bool pad;
@@ -670,8 +684,7 @@ static esp_lcd_touch_handle_t touch_init(void)
         .y_max = H,
         .rst_gpio_num = -1,
         .int_gpio_num = -1,
-        /* This panel's touch layer reads upside down: both axes run back. */
-        .flags = {.mirror_x = 1, .mirror_y = 1},
+        /* dsi_attach sets the mirrors for the way the panel is turned. */
         .driver_data = &gc,
     };
     esp_lcd_touch_handle_t t = NULL;
@@ -1024,6 +1037,11 @@ static esp_err_t dsi_attach(void **ctx)
     if (err != ESP_OK) {
         return err == ESP_ERR_NO_MEM ? err : ESP_FAIL; /* "not ready": NOT_FOUND reads as a missing OLED */
     }
+    /* Upside down is drawn turned: the panel's own scan flags do nothing
+       in video mode. A turn re-attaches, and every buffer is drawn anew. */
+    const bool flip = kvm_setting_bool("disp_rotate_180");
+    dsi_set_turned(flip);
+    d->turned = flip;
     d->fb[0] = s_fbs[0];
     d->fb[1] = s_fbs[1];
     d->back = 1;
@@ -1052,6 +1070,11 @@ static esp_err_t dsi_attach(void **ctx)
 
     if (!d->touch) {
         d->touch = touch_init();
+    }
+    if (d->touch) {
+        /* The touch layer reads upside down on an upright panel. */
+        esp_lcd_touch_set_mirror_x(d->touch, !flip);
+        esp_lcd_touch_set_mirror_y(d->touch, !flip);
     }
     if (d->touch && !d->touch_task) {
         d->stop_touch = false;
@@ -1099,7 +1122,12 @@ static void draw_with(const uint16_t *px, int w, int h, void *ctx)
     draw_job_t *j = ctx;
     uint16_t *fb = j->d->fb[j->d->back];
     j->v->zoom = j->d->zoom; /* the label follows a pinch between snapshots */
-    if (!j->whole && w == j->box.w && h == j->box.h) {
+    if (!px) {
+        /* Already in place: asked for ahead, into this buffer at j->box. */
+        if (dsi_screen(j->v) == DSI_TAB_PICTURE) {
+            dsi_overlay(fb, j->v, &j->box);
+        }
+    } else if (!j->whole && w == j->box.w && h == j->box.h) {
         dsi_blit(fb, &j->box, px, w);
         if (dsi_screen(j->v) == DSI_TAB_PICTURE) {
             dsi_overlay(fb, j->v, &j->box);
@@ -1114,6 +1142,58 @@ static void draw_with(const uint16_t *px, int w, int h, void *ctx)
         j->whole = true;
     }
     j->done = true;
+}
+
+/* How often the picture on @p screen is drawn again, in ms. */
+static int64_t picture_ms(const dsi_t *d, int screen)
+{
+    const bool watched = d->shown_st.viewers > 0;
+    return screen == DSI_TAB_PICTURE ? (watched ? PICTURE_WATCHED_MS : PICTURE_MS)
+                                     : (watched ? THUMB_WATCHED_MS : THUMB_MS);
+}
+
+/* Give the picture asked for ahead back unused. Before anything draws into
+   its buffer: the PPA may be writing there. */
+static void pre_drop(dsi_t *d)
+{
+    if (d->pre_out) {
+        (void)kvm_display_picture_take(0, NULL, NULL);
+        d->pre_out = false;
+    }
+}
+
+/* Right after a frame is shown: ask for the next picture, into the buffer
+   that will be drawn next, where the picture sits in it now. The wait for a
+   captured frame and the PPA then run while this task sleeps, and the next
+   frame only has to show it. A buffer that is behind gets the shown one
+   first: the copy is made now rather than at the next frame. */
+static void pre_ask(dsi_t *d, int screen, int rw, int rh, const kvm_disp_area_t *area)
+{
+    const int back = d->back, front = back ^ 1;
+    if (picture_ms(d, screen) > PICTURE_WATCHED_MS) {
+        return; /* a picture asked for a second ahead would be a second old */
+    }
+    if (d->buf[back].gen != d->gen || d->buf[back].screen != screen) {
+        if (d->buf[front].gen != d->gen || d->buf[front].screen != screen) {
+            return;
+        }
+        memcpy(d->fb[back], d->fb[front], (size_t)W * H * 2u);
+        d->buf[back] = d->buf[front];
+    }
+    const dsi_box_t b = d->buf[back].pic;
+    if (!b.w || !b.h) {
+        return;
+    }
+    const kvm_disp_dst_t dst = {.buf = d->fb[back], .len = (size_t)W * H * 2u, .stride = W, .rows = H,
+                                .x = b.x, .y = b.y, .w = b.w, .h = b.h, .turned = d->turned};
+    if (kvm_display_picture_ask(rw, rh, area, &dst) == ESP_OK) {
+        d->pre_out = true;
+        d->pre_back = back;
+        d->pre_screen = screen;
+        d->pre_gen = d->gen;
+        d->pre_box = b;
+        d->pre_area = *area;
+    }
 }
 
 static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
@@ -1134,6 +1214,15 @@ static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
     dsi_view_t v = d->shown;
     const int screen = dsi_screen(&v);
     const int back = d->back, front = back ^ 1;
+    const bool pic_screen = v.st->video_signal && (screen == DSI_TAB_STATUS || screen == DSI_TAB_PICTURE);
+    const dsi_box_t held = d->buf[back].pic;
+    const bool use_pre = d->pre_out && pic_screen && !d->paused && d->pre_back == back &&
+                         d->pre_screen == screen && d->pre_gen == d->gen && d->buf[back].gen == d->gen &&
+                         d->buf[back].screen == screen && held.x == d->pre_box.x && held.y == d->pre_box.y &&
+                         held.w == d->pre_box.w && held.h == d->pre_box.h;
+    if (!use_pre) {
+        pre_drop(d);
+    }
     if ((d->buf[back].gen != d->gen || d->buf[back].screen != screen) && d->buf[front].gen == d->gen &&
         d->buf[front].screen == screen) {
         /* The other buffer has this snapshot already: a copy is a fifth of
@@ -1144,21 +1233,31 @@ static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
     draw_job_t j = {.d = d, .v = &v, .whole = d->buf[back].gen != d->gen || d->buf[back].screen != screen,
                     .box = d->buf[back].pic};
 
-    if (v.st->video_signal && (screen == DSI_TAB_STATUS || screen == DSI_TAB_PICTURE)) {
-        const bool full = screen == DSI_TAB_PICTURE;
-        int rw = DSI_THUMB_W, rh = DSI_THUMB_H;
-        if (full) {
-            dsi_pic_room(&v, &rw, &rh);
-            d->room_w = rw;
-            d->room_h = rh;
-        }
-        const kvm_disp_area_t whole = {0, 0, KVM_DISP_AREA_ONE, KVM_DISP_AREA_ONE};
-        const kvm_disp_area_t area = full ? zoom_area(d) : whole;
+    const bool full = screen == DSI_TAB_PICTURE;
+    int rw = DSI_THUMB_W, rh = DSI_THUMB_H;
+    kvm_disp_area_t area = {0, 0, KVM_DISP_AREA_ONE, KVM_DISP_AREA_ONE};
+    if (pic_screen && full) {
+        dsi_pic_room(&v, &rw, &rh);
+        d->room_w = rw;
+        d->room_h = rh;
+        area = zoom_area(d);
+    }
+    if (pic_screen) {
         /* Paused: no capture read at all, the picture on the glass stays.
            Only a frame that is drawn again for something else takes the old
            picture along, and one that fits nowhere says paused. */
-        const esp_err_t err = d->paused ? ESP_ERR_INVALID_STATE
-                                        : kvm_display_picture_use(rw, rh, &area, draw_with, &j);
+        esp_err_t err;
+        if (d->paused) {
+            err = ESP_ERR_INVALID_STATE;
+        } else if (use_pre) {
+            d->pre_out = false;
+            err = kvm_display_picture_take(120, draw_with, &j);
+            if (err == ESP_OK) {
+                area = d->pre_area; /* the zoom it was taken at */
+            }
+        } else {
+            err = kvm_display_picture_use(rw, rh, &area, draw_with, &j);
+        }
         if (!d->paused) {
             d->pic_err = err;
         }
@@ -1172,9 +1271,10 @@ static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
             /* No new frame in time: the last one is still on the glass, in
                the other buffer. */
             const dsi_box_t f = d->buf[front].pic;
-            const uint16_t *old = d->fb[front] + f.y * W + f.x;
+            int stride;
+            const uint16_t *old = dsi_at(d->fb[front], f.x, f.y, &stride);
             if (!j.whole && f.w == j.box.w && f.h == j.box.h) {
-                dsi_blit(d->fb[back], &j.box, old, W);
+                dsi_blit(d->fb[back], &j.box, old, stride);
                 if (screen == DSI_TAB_PICTURE) {
                     v.zoom = d->zoom;
                     dsi_overlay(d->fb[back], &v, &j.box);
@@ -1183,7 +1283,7 @@ static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
                 v.pic = old;
                 v.pic_w = f.w;
                 v.pic_h = f.h;
-                v.pic_stride = W;
+                v.pic_stride = stride;
                 v.pic_age_s = d->pic_at_us ? (int)((esp_timer_get_time() - d->pic_at_us) / 1000000) : 0;
                 v.pic_err = d->pic_err;
                 dsi_draw(d->fb[back], &v, &j.box);
@@ -1208,6 +1308,9 @@ static esp_err_t dsi_render(void *ctx, const kvm_display_status_t *st)
     }
     present(d);
     d->pic_box = j.box;
+    if (pic_screen && !d->paused) {
+        pre_ask(d, screen, rw, rh, &area);
+    }
     backlight_set(d, brightness(d));
     return ESP_OK;
 }
@@ -1222,10 +1325,7 @@ static uint32_t dsi_next_render_ms(void *ctx)
     uint32_t ms = 0;
     if (pic) {
         const int64_t spent = (esp_timer_get_time() - d->render_at_us) / 1000;
-        const bool watched = d->shown_st.viewers > 0;
-        const int64_t period = screen == DSI_TAB_PICTURE ? (watched ? PICTURE_WATCHED_MS : PICTURE_MS)
-                                                         : (watched ? THUMB_WATCHED_MS : THUMB_MS);
-        const int64_t left = period - spent;
+        const int64_t left = picture_ms(d, screen) - spent;
         ms = left < 1 ? 1 : (uint32_t)left;
     }
     /* "Tap again" goes back by itself. */
@@ -1240,6 +1340,9 @@ static uint32_t dsi_next_render_ms(void *ctx)
 static void dsi_sleep(void *ctx, bool asleep)
 {
     dsi_t *d = ctx;
+    if (asleep) {
+        pre_drop(d);
+    }
     d->asleep = asleep;
     if (asleep && kvm_setting_bool("disp_lock")) {
         d->locked = true;
@@ -1251,6 +1354,7 @@ static void dsi_sleep(void *ctx, bool asleep)
 static void dsi_detach(void *ctx)
 {
     dsi_t *d = ctx;
+    pre_drop(d);
     /* The panel and the touch stay (see the file header): stop the touch
        task, go dark and blank. */
     d->stop_touch = true;

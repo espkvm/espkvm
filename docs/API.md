@@ -301,14 +301,19 @@ The tools:
 
 | Tool | Needs |
 |---|---|
-| `read_screen`, `screenshot`, `wait_for_screen_text`, `device_status` | the token |
-| `press_key`, `type_text`, `click`, `move_pointer`, `select_profile` | input |
+| `read_screen`, `screenshot`, `wait_for_screen_text`, `device_status`, `list_virtual_media` | the token |
+| `press_key`, `type_text`, `click`, `move_pointer`, `select_profile`, `select_virtual_media` | input |
 | `power` (`click`, `hold`, `reset`, `wake`) | power |
 
 `screenshot` takes an optional area, `x`, `y`, `width` and `height`, each a
 part of the screen from 0 to 1. The area comes at the screen's full
 resolution, rounded out to 16 pixels, so a model can look at the whole screen
 first and then read small text in one corner.
+
+`select_virtual_media` takes `image`: a file on the card as
+`list_virtual_media` names it, `rescue`, or `none` to take the medium out. Or
+`url` instead: an http(s) link the drive reads with Range requests, as
+`msc_image` `@url` does.
 
 A tool the token may not use is not listed and not run. With Claude Code:
 

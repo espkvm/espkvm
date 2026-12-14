@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -23,6 +24,13 @@ extern "C" {
  * arrives. Whatever medium was in the drive is ejected first.
  */
 void kvm_url_media_select(const char *url, bool cdrom);
+
+/**
+ * @p url as it may be shown: no user name, password, query or fragment
+ * (msc_url is a secret setting, and a link may carry a signed token). Enough to
+ * recognise the image.
+ */
+void kvm_url_media_shown(const char *url, char *out, size_t cap);
 
 typedef struct {
     const char *state;  /**< "off", "connecting", "ready", "error" */

@@ -622,3 +622,20 @@ void kvm_url_media_status(kvm_url_media_status_t *out)
     out->size = s_size;
     xSemaphoreGive(s_mu);
 }
+
+void kvm_url_media_shown(const char *url, char *out, size_t cap)
+{
+    /* Cut down only after the password is out, so a short @p out never
+     * keeps the start of one. */
+    char full[URL_MAX + 1];
+    snprintf(full, sizeof(full), "%s", url ? url : "");
+    full[strcspn(full, "?#")] = '\0';
+    /* A password may hold a '/' too, so everything up to the last '@' goes:
+     * a path with an '@' in it shows shorter, never a password. */
+    char *at = strrchr(full, '@');
+    char *scheme = strstr(full, "://");
+    if (at && scheme && at > scheme) {
+        memmove(scheme + 3, at + 1, strlen(at + 1) + 1);
+    }
+    snprintf(out, cap, "%s", full);
+}

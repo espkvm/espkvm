@@ -40,6 +40,7 @@
 #include "kvm_auth.h"
 #include "kvm_net_guard.h"
 #include "kvm_settings.h"
+#include "kvm_url_media.h"
 #include "usb_hid.h"
 #include "web_priv.h"
 
@@ -316,18 +317,8 @@ static esp_err_t get_vmedia(httpd_req_t *req)
     cJSON_AddItemToArray(types, cJSON_CreateString("USBStick"));
     const bool inserted = enabled && image[0];
     if (inserted && strcmp(image, "@url") == 0) {
-        /* The link may carry a password or a signed token (msc_url is a secret),
-         * so only its scheme, host and path go out. */
         char url[URL_MAX + 1];
-        snprintf(url, sizeof(url), "%s", kvm_setting_str("msc_url"));
-        url[strcspn(url, "?#")] = '\0';
-        /* A password may hold a '/' too, so everything up to the last '@'
-         * goes: a path with an '@' in it shows shorter, never a password. */
-        char *at = strrchr(url, '@');
-        char *scheme = strstr(url, "://");
-        if (at && scheme && at > scheme) {
-            memmove(scheme + 3, at + 1, strlen(at + 1) + 1);
-        }
+        kvm_url_media_shown(kvm_setting_str("msc_url"), url, sizeof(url));
         const char *slash = strrchr(url, '/');
         cJSON_AddStringToObject(o, "Image", url);
         cJSON_AddStringToObject(o, "ImageName", slash ? slash + 1 : url);

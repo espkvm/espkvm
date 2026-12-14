@@ -118,7 +118,8 @@ static const char *const s_disp_rotate_labels[] = {
    pins show for both; the OLED's own I2C pins for everything else. */
 #define DISP_SPI_TYPES ((1 << 2) | (1 << 15))
 /* The 7-inch DSI panel (16): it has a reset and a backlight pin and a
-   brightness, but no SPI pins, and it does not turn. */
+   brightness, but no SPI pins. It turns upside down like an OLED, not in
+   quarters. */
 #define DISP_DSI_TYPES (1 << 16)
 /* A built-in panel (the JetKVM Mini): its type and pins are not the
    operator's to change, so they never show, and the colour-panel settings
@@ -130,6 +131,7 @@ static const char *const s_disp_rotate_labels[] = {
 #define DISP_RSTBL_SHOW 0
 #define DISP_LIGHT_VAL 1
 #define DISP_OLED_SHOW 0x7fffffff  /* notIn every type */
+#define DISP_FLIP_SHOW 0x7fffffff
 #define DISP_COLOUR_KEY "disp_enable"
 #define DISP_COLOUR_VAL 1
 #define DISP_COLOUR_FLAGS 0
@@ -138,6 +140,7 @@ static const char *const s_disp_rotate_labels[] = {
 #define DISP_PIN_SHOW DISP_SPI_TYPES
 #define DISP_RSTBL_SHOW (DISP_SPI_TYPES | DISP_DSI_TYPES)
 #define DISP_OLED_SHOW (DISP_SPI_TYPES | DISP_DSI_TYPES)
+#define DISP_FLIP_SHOW DISP_SPI_TYPES /* notIn: the OLEDs and the DSI panel */
 #define DISP_COLOUR_KEY "disp_type"
 #define DISP_COLOUR_VAL DISP_SPI_TYPES
 #define DISP_LIGHT_VAL (DISP_SPI_TYPES | DISP_DSI_TYPES)
@@ -2283,12 +2286,11 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "disp_rotate_180", .section = "display", .group = "Screen", .type = KVM_VT_BOOL,
         .title = "Upside down",
-        .help = "Turn the picture on the OLED through 180 degrees, for a panel "
-                "mounted the other way up because of where its connector or its enclosure "
-                "put it. Takes effect at once: the panel is re-initialised where it stands, "
-                "with no restart.",
+        .help = "Turn the picture on the OLED or the 7-inch panel through 180 degrees, for "
+                "a panel mounted the other way up. The touch turns with it. Takes effect at "
+                "once, with no restart.",
         .def = 0, .requires_cap = -1, .flags = KVM_SF_SHOW_NE | KVM_SF_SHOW_IN,
-        .visible_key = "disp_type", .visible_val = DISP_OLED_SHOW,
+        .visible_key = "disp_type", .visible_val = DISP_FLIP_SHOW,
     },
     {
         .key = "disp_rotate", .section = "display", .group = "Screen", .type = KVM_VT_ENUM,

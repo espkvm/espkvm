@@ -4,6 +4,18 @@ All notable changes to ESP-KVM are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.99.2] - 2026-12-14
+
+### Added
+
+- MCP tools for virtual media: `list_virtual_media` shows what is in the drive and the images on the card, in flash and at a URL. `select_virtual_media` puts a file, the rescue image or a link in the drive, or takes the medium out. It needs the input scope.
+- The 7-inch DSI screen can be turned upside down: Settings, Display, Upside down. The touch turns with it.
+- The picture on the 7-inch screen is smoother: the next frame is fetched while the current one is shown, and the PPA puts it straight on the screen. The Picture tab went from about 7 to 13 frames a second while no one watches in a browser.
+
+### Fixed
+
+- The image list showed part of a password from the image's link when the password had a `/` in it. The link is cleaned the same way everywhere now, as Redfish already did.
+
 ## [0.99.1] - 2026-12-13
 
 ### Fixed

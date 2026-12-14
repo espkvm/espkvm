@@ -74,12 +74,16 @@ int main(void)
 
     r = take("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}", 0, &s);
     CHECK(r && listed(r, "read_screen") && listed(r, "screenshot"), "reading tools are always listed");
-    CHECK(r && !listed(r, "press_key") && !listed(r, "power"), "no input or power without the scope");
+    CHECK(r && !listed(r, "press_key") && !listed(r, "power") && listed(r, "list_virtual_media") &&
+              !listed(r, "select_virtual_media"),
+          "no input or power without the scope");
     cJSON_Delete(r);
     mcp_step_free(&s);
 
     r = take("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}", 1, &s);
-    CHECK(r && listed(r, "press_key") && listed(r, "type_text") && !listed(r, "power"), "input scope");
+    CHECK(r && listed(r, "press_key") && listed(r, "type_text") && listed(r, "select_virtual_media") &&
+              !listed(r, "power"),
+          "input scope");
     cJSON_Delete(r);
     mcp_step_free(&s);
 

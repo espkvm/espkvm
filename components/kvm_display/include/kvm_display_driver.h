@@ -21,6 +21,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -262,6 +263,22 @@ typedef struct {
 } kvm_disp_area_t;
 esp_err_t kvm_display_picture_use(int max_w, int max_h, const kvm_disp_area_t *area, kvm_display_picture_fn fn,
                                   void *ctx);
+
+/** kvm_display_picture_use in two halves, so that the wait for a frame runs
+    while the panel shows the last one. Ask and take on the same task, and
+    take (or drop: @p fn NULL) before anything else asks or draws into @p dst.
+    A picture that comes out exactly dst->w x dst->h is put in @p dst by the
+    PPA, turned if dst->turned, and @p fn gets px NULL; another size comes as
+    with kvm_display_picture_use. See capture_thumbnail_ask. */
+typedef struct {
+    uint16_t *buf;
+    size_t len;
+    int stride, rows; /* the frame buffer, in pixels */
+    int x, y, w, h;   /* the box, counted as drawn: from the far corner if turned */
+    bool turned;
+} kvm_disp_dst_t;
+esp_err_t kvm_display_picture_ask(int max_w, int max_h, const kvm_disp_area_t *area, const kvm_disp_dst_t *dst);
+esp_err_t kvm_display_picture_take(uint32_t timeout_ms, kvm_display_picture_fn fn, void *ctx);
 
 /** The backlight in percent as the settings want it now: disp_bright, or
     disp_night during the night hours once the clock is known. */

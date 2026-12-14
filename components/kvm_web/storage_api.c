@@ -219,18 +219,10 @@ esp_err_t api_storage_images_get(httpd_req_t *req)
     kvm_url_media_status(&us);
     cJSON *uj = cJSON_AddObjectToObject(root, "url");
     if (uj) {
-        /* The link without a user name, a password or the query, which may
-         * hold a signed token: msc_url is a secret, and this list is shown to
-         * view-only sign-ins too. Enough to recognise the image. */
+        /* msc_url is a secret, and this list is shown to view-only
+         * sign-ins too. */
         char shown[160];
-        const char *u = kvm_setting_str("msc_url");
-        const char *host = strstr(u, "://");
-        host = host ? host + 3 : u;
-        const size_t auth_end = strcspn(host, "/?#");
-        const char *at = memchr(host, '@', auth_end);
-        const size_t scheme = (size_t)(host - u);
-        const char *rest = at ? at + 1 : host;
-        snprintf(shown, sizeof(shown), "%.*s%.*s", (int)scheme, u, (int)strcspn(rest, "?#"), rest);
+        kvm_url_media_shown(kvm_setting_str("msc_url"), shown, sizeof(shown));
         cJSON_AddStringToObject(uj, "url", shown);
         cJSON_AddStringToObject(uj, "state", us.state);
         cJSON_AddStringToObject(uj, "message", us.message);

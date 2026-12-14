@@ -39,7 +39,9 @@
 #include "kvm_auth.h"
 #include "kvm_profiles.h"
 #include "kvm_settings.h"
+#include "kvm_storage.h"
 #include "kvm_thermal.h"
+#include "kvm_url_media.h"
 #include "mcp_rpc.h"
 #include "runbook_script.h"
 #include "screentext.h"
@@ -328,6 +330,123 @@ static esp_err_t tool_pointer(httpd_req_t *req, const cJSON *id, const cJSON *ar
     return send_text(req, id, "Clicked.", false);
 }
 
+/* ---- virtual media ---------------------------------------------------------- */
+
+typedef struct {
+    char *text;
+    size_t cap, len;
+    int count;
+} media_list_t;
+
+static void add_media_line(const char *name, uint64_t size, void *ctx)
+{
+    media_list_t *l = ctx;
+    if (l->len < l->cap) {
+        const int n = snprintf(l->text + l->len, l->cap - l->len, "\n- %s (%.1f MB)", name,
+                               (double)size / (1024.0 * 1024.0));
+        l->len += n > 0 ? (size_t)n : 0;
+    }
+    l->count++;
+}
+
+static esp_err_t tool_list_media(httpd_req_t *req, const cJSON *id)
+{
+    const size_t cap = 6144;
+    char *text = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!text) {
+        return send_text(req, id, "Out of memory.", true);
+    }
+    media_list_t l = {.text = text, .cap = cap};
+    static const char *const k_types[] = {"auto (.iso as a CD-ROM, other files as a disk)",
+                                          "CD-ROM", "disk"};
+    const int32_t type = kvm_setting_int("msc_mode");
+    const char *active = kvm_setting_str("msc_image");
+    char in_drive[200];
+    if (!active[0]) {
+        snprintf(in_drive, sizeof(in_drive), "nothing");
+    } else if (strcmp(active, "@url") == 0) {
+        char shown[160];
+        kvm_url_media_shown(kvm_setting_str("msc_url"), shown, sizeof(shown));
+        kvm_url_media_status_t us;
+        kvm_url_media_status(&us);
+        snprintf(in_drive, sizeof(in_drive), "the image at %s (%s)", shown, us.state);
+    } else if (strcmp(active, "@rescue") == 0) {
+        snprintf(in_drive, sizeof(in_drive), "the rescue image");
+    } else if (strcmp(active, "@wholesd") == 0) {
+        snprintf(in_drive, sizeof(in_drive), "the whole microSD card");
+    } else if (strcmp(active, "@browser") == 0) {
+        snprintf(in_drive, sizeof(in_drive), "a file served by a console tab");
+    } else {
+        snprintf(in_drive, sizeof(in_drive), "%s", active);
+    }
+    l.len = (size_t)snprintf(text, cap, "Virtual media: %s. Type: %s.\nIn the drive: %s.",
+                             kvm_setting_bool("msc_enable")
+                                 ? "on"
+                                 : "off (Settings > Storage > Expose virtual media, then a restart)",
+                             type >= 0 && type <= 2 ? k_types[type] : k_types[0], in_drive);
+    kvm_rescue_t rescue;
+    kvm_storage_rescue_status(&rescue);
+    if (rescue.has_image && l.len < cap) {
+        l.len += (size_t)snprintf(text + l.len, cap - l.len, "\nRescue image in flash: yes (image: rescue).");
+    }
+    if (l.len < cap) {
+        l.len += (size_t)snprintf(text + l.len, cap - l.len, "\nOn the microSD card:");
+    }
+    if (kvm_storage_list_images(add_media_line, &l) < 0) {
+        if (l.len < cap) {
+            snprintf(text + l.len, cap - l.len, " no card, or it is handed to the target whole.");
+        }
+    } else if (l.count == 0 && l.len < cap) {
+        snprintf(text + l.len, cap - l.len, " no images.");
+    }
+    const esp_err_t r = send_text(req, id, text, false);
+    free(text);
+    return r;
+}
+
+static esp_err_t tool_select_media(httpd_req_t *req, const cJSON *id, const cJSON *args)
+{
+    const cJSON *jimage = cJSON_GetObjectItemCaseSensitive(args, "image");
+    const cJSON *jurl = cJSON_GetObjectItemCaseSensitive(args, "url");
+    const char *image = cJSON_IsString(jimage) ? jimage->valuestring : NULL;
+    const char *url = cJSON_IsString(jurl) ? jurl->valuestring : NULL;
+    if ((image == NULL) == (url == NULL)) {
+        return send_text(req, id, "Give one of image or url.", true);
+    }
+    if (!kvm_setting_bool("msc_enable")) {
+        return send_text(req, id,
+                         "Virtual media is off: turn on Settings > Storage > Expose virtual media and "
+                         "restart the device.",
+                         true);
+    }
+    if (url) {
+        if ((strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) || strlen(url) > 500) {
+            return send_text(req, id, "url must be an http:// or https:// link of at most 500 characters.",
+                             true);
+        }
+        if (kvm_setting_set_str("msc_url", url) != ESP_OK ||
+            kvm_setting_set_str("msc_image", "@url") != ESP_OK) {
+            return send_text(req, id, "Could not save the link.", true);
+        }
+        ESP_LOGW(TAG, "virtual media: a URL picked over MCP");
+        return send_text(req, id,
+                         "The drive now reads the image at that link. list_virtual_media shows whether "
+                         "the server answered.",
+                         false);
+    }
+    const char *pick = strcasecmp(image, "none") == 0     ? ""
+                       : strcasecmp(image, "rescue") == 0 ? "@rescue"
+                                                          : image;
+    char why[64] = "";
+    if (!kvm_storage_choose_image(pick, why, sizeof(why))) {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "Not changed: %s. list_virtual_media shows the images.", why);
+        return send_text(req, id, msg, true);
+    }
+    ESP_LOGW(TAG, "virtual media: '%s' picked over MCP", pick[0] ? pick : "none");
+    return send_text(req, id, pick[0] ? "In the drive now." : "The drive is empty now.", false);
+}
+
 static esp_err_t tool_select_profile(httpd_req_t *req, const cJSON *id, const cJSON *args)
 {
     const cJSON *want = cJSON_GetObjectItemCaseSensitive(args, "profile");
@@ -576,6 +695,12 @@ static esp_err_t run(httpd_req_t *req, const mcp_step_t *s)
     }
     if (strcmp(name, "click") == 0 || strcmp(name, "move_pointer") == 0) {
         return tool_pointer(req, s->id, s->args, name[0] == 'c');
+    }
+    if (strcmp(name, "list_virtual_media") == 0) {
+        return tool_list_media(req, s->id);
+    }
+    if (strcmp(name, "select_virtual_media") == 0) {
+        return tool_select_media(req, s->id, s->args);
     }
     if (strcmp(name, "select_profile") == 0) {
         return tool_select_profile(req, s->id, s->args);
