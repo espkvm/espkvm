@@ -412,7 +412,15 @@ esp_err_t ethernet_init(void)
         return ESP_FAIL;
     }
     esp_eth_config_t eth_config = ETH_DEFAULT_CONFIG(mac, phy);
-    ESP_RETURN_ON_ERROR(esp_eth_driver_install(&eth_config, &s_eth_handle), TAG, "eth install");
+    err = esp_eth_driver_install(&eth_config, &s_eth_handle);
+    if (err != ESP_OK) {
+        /* No PHY clock, no PHY: the board has no Ethernet as built here. */
+        ESP_LOGE(TAG, "eth install: %s", esp_err_to_name(err));
+        phy->del(phy);
+        mac->del(mac);
+        s_eth_handle = NULL;
+        return err;
+    }
 #if CONFIG_ETH_SOFT_FLOW_CONTROL
     /* Ask the switch to pause instead of dropping frames when the receive
      * buffers fill. A burst from a fast server (an image read over HTTP, an

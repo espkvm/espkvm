@@ -596,6 +596,22 @@ static void hid_screen_size(uint16_t *w, uint16_t *h)
     *h = st.signal ? (uint16_t)st.vres : 0;
 }
 
+/* Ethernet that does not start is no reason to restart: the next boot fails
+ * the same way, and a boot loop shows nothing. The usual cause is an image
+ * for another board on this one (the wired JetKVM Mini's on a Mini W, say),
+ * so the screen says so, and the rest still starts: the setup hotspot where
+ * there is Wi-Fi, the screen, the USB side. */
+static void start_ethernet(bool wifi_too)
+{
+    const esp_err_t err = ethernet_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Ethernet did not start (%s): is this the image for this board?", esp_err_to_name(err));
+        /* With Wi-Fi as the backup the device is still reachable: say it for
+           a minute, not for good. */
+        kvm_display_notice("NO LAN", "image for this board?", -1, wifi_too ? 60000 : 0);
+    }
+}
+
 void app_main(void)
 {
     /* First, so everything below is captured. What the bootloader and the ROM
@@ -736,10 +752,10 @@ void app_main(void)
      */
     if (net_mode == KVM_NET_ETHERNET) {
         ESP_LOGI(TAG, "boot: ethernet");
-        ESP_ERROR_CHECK(ethernet_init());
+        start_ethernet(false);
     } else if (net_mode == KVM_NET_AUTO) {
         ESP_LOGI(TAG, "boot: ethernet, WiFi as the backup");
-        ESP_ERROR_CHECK(ethernet_init());
+        start_ethernet(true);
         ESP_ERROR_CHECK(kvm_wifi_init());
     } else {
         ESP_LOGI(TAG, "boot: wifi %s (Ethernet left down)",
@@ -752,6 +768,9 @@ void app_main(void)
     /* Before the web server: whether the setup hotspot is up decides how the
      * console is served (plain on the hotspot, TLS everywhere else). */
     maybe_start_setup_ap(net_mode);
+    if (kvm_wifi_setup_ap_active()) {
+        kvm_display_notice_clear(); /* the hotspot's join code says more */
+    }
 #endif
 
     /* Before the web server, which reads published frames. */

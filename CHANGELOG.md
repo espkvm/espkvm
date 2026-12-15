@@ -2,7 +2,11 @@
 
 All notable changes to ESP-KVM are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow semantic versioning while it is pre-1.0 (a new feature bumps the minor, a fix bumps the patch).
 
-## [Unreleased]
+## [0.99.3] - 2026-12-15
+
+### Fixed
+
+- A device whose Ethernet does not start no longer restarts over and over. It starts without it and the screen says "NO LAN", which usually means the image is for another board, such as the wired JetKVM Mini's on a Mini W (#118). On a board with Wi-Fi and no password yet, the setup hotspot still comes up.
 
 ## [0.99.2] - 2026-12-14
 
