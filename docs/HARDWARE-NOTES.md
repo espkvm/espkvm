@@ -53,9 +53,19 @@ settles at 5-7 fps. At 1280x720 the same contention shows as a PPA pass of
 the encode, 24 ms, runs underneath it and costs nothing extra. That is the
 ceiling on this silicon: the PPA pass is the frame period.
 
-So the trade at 1080p is 20 fps of MJPEG against 6 fps of H.264 - and, on an
+Since 0.99.4 (2026-12-16) the numbers are better. The frame gate keeps frames nobody encodes out of PSRAM, and on a calm screen only the parts that changed are converted:
+
+| H.264 | Conversion | Encode | fps |
+|---|---|---|---|
+| 1920x1080, most of the screen moving | 121 ms | 49 ms | 8 |
+| 1920x1080, still desktop | 83 ms | 45 ms | 12 |
+| 1280x720, still desktop | 41 ms | 23 ms | 23 |
+
+From mouse to picture on a still desktop, it takes about 180 ms in MJPEG and 300 ms in H.264 at 1080p, and about 115 and 160 ms at 720p.
+
+So the trade at 1080p is 20 fps of MJPEG against 8-12 fps of H.264 - and, on an
 idle desktop, 8.5 Mbit/s against **170 kbit/s**. H.264 is for links too narrow
-to carry MJPEG at all, not for smoothness.
+to carry MJPEG at all, not for smoothness or a short delay.
 
 **That last line is about rev v1.3 silicon only.** On rev 3.x the capture hands
 the encoder YUV422 directly, the PPA step goes away, and 1080p H.264 runs at

@@ -84,9 +84,19 @@ static const kvm_board_header_t s_headers[] = {
     {.name = "GPIO", .rows = 20, .numbered = true, .left = s_poe_odd, .right = s_poe_even},
 };
 #define BOARD_HAS_HEADERS 1
+#if CONFIG_SLAVE_IDF_TARGET_ESP32C5
+/* The -DB-POE-ETH: the same board with an ESP32-C5 in place of the C6, rev 3.x
+ * only, one image and no suffix. Its schematic has the same header. */
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-DB-POE-ETH"
+#define BOARD_ID "p4-poe-db"
+#define BOARD_TWIN_ID "p4-poe-rev3"
+#define BOARD_VERIFIED false
+#else
 #define BOARD_NAME "Waveshare ESP32-P4-WIFI6-POE-ETH"
 #define BOARD_ID_BASE "p4-poe"
+#define BOARD_TWIN_ID "p4-poe-db"
 #define BOARD_VERIFIED false
+#endif
 
 #elif CONFIG_KVM_BOARD_WAVESHARE_WIFI6_DEVKIT
 /* Ethernet and a C6 on one board; its 2x20 header is not described either. */
@@ -205,10 +215,12 @@ static const kvm_board_header_t s_headers[] = {
  * rev 3.x silicon only, one image and no suffix. Header assumed unchanged. */
 #define BOARD_NAME "Waveshare ESP32-P4-WIFI6-DB"
 #define BOARD_ID "p4-wifi6-db"
+#define BOARD_TWIN_ID "p4-wifi6-rev3"
 #define BOARD_VERIFIED false
 #else
 #define BOARD_NAME "Waveshare ESP32-P4-WIFI6"
 #define BOARD_ID_BASE "p4-wifi6"
+#define BOARD_TWIN_ID "p4-wifi6-db"
 #define BOARD_VERIFIED true
 #endif
 
@@ -250,6 +262,7 @@ static const kvm_board_header_t s_headers[] = {
 #define BOARD_HAS_HEADERS 1
 #define BOARD_NAME "Waveshare ESP32-P4-NANO"
 #define BOARD_ID_BASE "p4-nano"
+#define BOARD_TWIN_ID "p4-nano-wifi6-db"
 #define BOARD_VERIFIED false
 
 #elif CONFIG_KVM_BOARD_FUNCEV
@@ -285,8 +298,10 @@ static const kvm_board_header_t s_headers[] = {
 /* The P4X-C5 board: the same J1, an ESP32-C5 on the C6's SDIO pins, rev 3.x. */
 #define BOARD_NAME "Espressif ESP32-P4X-C5 Function EV"
 #define BOARD_ID "funcev-c5"
+#define BOARD_TWIN_ID "funcev"
 #else
 #define BOARD_NAME "Espressif ESP32-P4 Function EV"
+#define BOARD_TWIN_ID "funcev-c5"
 /* The other way round from every other board: the plain id is the rev 3.x
  * image, which is what the board was brought up on, and the pre-3.0 twin for
  * earlier units is the suffixed one. */
@@ -410,6 +425,7 @@ static const kvm_board_header_t s_headers[] = {
 #define BOARD_NAME "Waveshare ESP32-P4-NANO-WIFI6-DB"
 /* Rev 3.x only, and its one image is published without a suffix. */
 #define BOARD_ID "p4-nano-wifi6-db"
+#define BOARD_TWIN_ID "p4-nano-rev3"
 #define BOARD_VERIFIED false
 
 #elif CONFIG_KVM_BOARD_VIEWE_P4_PI
@@ -566,6 +582,20 @@ static const kvm_board_header_t s_headers[] = {
 const char *kvm_board_id(void)
 {
     return BOARD_ID;
+}
+
+/*
+ * The image for the same board with the other Wi-Fi chip (a C5 in place of the
+ * C6, or the other way round), or NULL when the board has no such twin. The
+ * Wi-Fi code names it when the co-processor turns out to be the other chip.
+ */
+const char *kvm_board_twin_id(void)
+{
+#ifdef BOARD_TWIN_ID
+    return BOARD_TWIN_ID;
+#else
+    return NULL;
+#endif
 }
 
 const char *kvm_board_name(void)

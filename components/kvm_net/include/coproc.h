@@ -29,6 +29,9 @@ typedef struct {
     kvm_coproc_state_t state;
     int percent;
     char msg[96];
+    char chip[12];      /**< the chip that answered, e.g. "esp32c5"; "" when unknown */
+    bool wrong_chip;    /**< not the chip this image is for: the board's twin needs another image */
+    char want_image[24];/**< that image's id, e.g. "p4-poe-db"; "" when the board has no twin */
 } kvm_coproc_status_t;
 
 /** Called by the Wi-Fi code once the co-processor answers: reads its version. */

@@ -12,6 +12,11 @@
  * buffer about to be filled asks which rectangles it is missing and converts
  * only those. A change is seen one frame late at most, and never lost: a row is
  * always compared with its own last hash, not with what a buffer holds.
+ *
+ * Hashing reads half the frame out of PSRAM, some 30 ms at 1080p, for nothing
+ * when most of the picture moves and all of it is converted anyway. So once a
+ * frame changes over half its area, only 1 row of each stripe is compared, and
+ * every buffer is filled whole, until the picture calms down.
  */
 #pragma once
 
@@ -22,6 +27,9 @@
 #define DIRTY_STRIPE_ROWS 16u
 #define DIRTY_SEG_PX 64u
 #define DIRTY_MAX_SLOTS 2
+/* Frames in a row with less than half the picture changed before the full scan
+ * comes back. A film is slower than the capture, so some frames repeat. */
+#define DIRTY_CALM_FRAMES 4
 
 typedef struct {
     uint16_t x, y, w, h;
@@ -36,6 +44,11 @@ typedef struct {
     uint8_t *hi;             /* [slot][stripe]: last dirty segment */
     uint8_t parity;          /* rows hashed next: 0 even, 1 odd */
     bool known[2];           /* the hashes of that parity are from a real frame */
+    uint32_t *probe;         /* stripes x max segs: the probe row's hashes */
+    bool probe_known;        /* they are from the frame before */
+    bool busy;               /* most of the picture moves: probe, do not scan */
+    uint8_t calm;            /* probes in a row that found it still */
+    uint8_t relearn;         /* scans left until the hashes can be trusted */
 } dirty_t;
 
 /* Bytes of memory dirty_init() wants for a picture up to max_w x max_h. */
@@ -50,7 +63,8 @@ void dirty_init(dirty_t *d, void *mem, uint32_t max_w, uint32_t max_h);
  * (too big, or odd) - then every fill is a whole one. */
 bool dirty_reset(dirty_t *d, uint32_t w, uint32_t h);
 
-/* Hash this frame's rows of the current parity and mark what changed.
+/* Hash this frame's rows of the current parity and mark what changed, or only
+ * probe it while most of the picture moves.
  * @p px is the frame, @p stride bytes a row, @p bpp bytes a pixel. */
 void dirty_scan(dirty_t *d, const uint8_t *px, uint32_t stride, uint32_t bpp);
 

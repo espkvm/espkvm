@@ -751,17 +751,21 @@ esp_err_t api_system_info_get(httpd_req_t *req)
      * run longer than 130. Nothing else reported it, and it took a log line in
      * the encoder to find out.
      */
-    /* The Wi-Fi chip's own firmware, where this build carries one to install. */
-    char coproc_json[256] = "null";
+    /* The Wi-Fi chip: its own firmware, where this build carries one to install,
+     * and which chip it is, so the console can say when the image is for the
+     * board with the other one. */
+    char coproc_json[352] = "null";
     kvm_coproc_status_t cp;
     kvm_coproc_status(&cp);
-    if (cp.bundled) {
+    if (cp.bundled || cp.chip[0]) {
         static const char *const cp_states[] = {"idle", "updating", "done", "failed"};
         snprintf(coproc_json, sizeof(coproc_json),
                  "{\"fw\":\"%s\",\"bundled\":\"%s\",\"running\":%s,\"update\":%s,"
-                 "\"state\":\"%s\",\"percent\":%d,\"msg\":\"%s\"}",
+                 "\"state\":\"%s\",\"percent\":%d,\"msg\":\"%s\",\"chip\":\"%s\","
+                 "\"wrongChip\":%s,\"wantImage\":\"%s\"}",
                  cp.fw, cp.bundled_fw, cp.running ? "true" : "false",
-                 cp.update ? "true" : "false", cp_states[cp.state], cp.percent, cp.msg);
+                 cp.update ? "true" : "false", cp_states[cp.state], cp.percent, cp.msg, cp.chip,
+                 cp.wrong_chip ? "true" : "false", cp.want_image);
     }
 
     /* A second thermometer, where a clock chip brings one: the air by the board. */
@@ -785,7 +789,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
     nvs_stats_t nvs = {0};
     (void)nvs_get_stats(NULL, &nvs);
 
-    char body[3840];
+    char body[4096];
     int n = snprintf(body, sizeof(body),
                      "{\"project\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
                      "\"boardId\":\"%s\","

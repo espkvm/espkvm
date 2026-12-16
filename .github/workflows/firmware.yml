@@ -192,6 +192,11 @@ jobs:
           - id: p4-wifi6-db
             build_dir: build.waveshare_wifi6_db
             sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_db.defaults
+          # Waveshare ESP32-P4-WIFI6-DB-POE-ETH - the PoE board with an
+          # ESP32-C5 and an NRW32X (rev 3.x only). From its schematic.
+          - id: p4-poe-db
+            build_dir: build.poe_db
+            sdkconfig_defaults: sdkconfig.defaults;boards/poe_p4.defaults;boards/poe_p4_rev3.defaults;boards/poe_db_p4.defaults
           # VIEWE ESP32-P4-Pi - a Pi-shaped carrier for VIEWE's own P4+C6
           # module: Ethernet, a 15-pin camera FPC, and the OTG-HS on its own
           # Type-C. Read off both of their schematics; not run on one yet.

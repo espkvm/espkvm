@@ -152,6 +152,7 @@ The M5Stack Unit PoE-P4 takes its own [Add-on Display In](https://shop.m5stack.c
 | [Waveshare ESP32-P4-Module-DEV-KIT](https://espkvm.io/boards/p4-module-devkit/) | Ethernet, Wi-Fi | 1.x or 3.x | tested |
 | [Espressif ESP32-P4X-C5-Function-EV](https://espkvm.io/boards/funcev-c5/) | Ethernet, 5 GHz Wi-Fi | 3.x | untested |
 | [Waveshare ESP32-P4-WIFI6-DB](https://espkvm.io/boards/p4-wifi6-db/) | 5 GHz Wi-Fi only | 3.x | tested |
+| [Waveshare ESP32-P4-WIFI6-DB-POE-ETH](https://espkvm.io/boards/p4-poe-db/) | Ethernet with PoE, 5 GHz Wi-Fi | 3.x | untested |
 | [VIEWE ESP32-P4-Pi](https://espkvm.io/boards/viewe-p4-pi/) | Ethernet, Wi-Fi | 1.x | untested |
 | [M5Stack Unit PoE-P4X](https://espkvm.io/boards/m5-poe-p4x/) | Ethernet with PoE | 3.x | untested |
 | [SparkFun IoT RedBoard ESP32-P4 (PoE)](https://espkvm.io/boards/sparkfun-p4-poe/) | Ethernet with PoE | 3.x | untested |
@@ -248,7 +249,7 @@ tools/test.sh web      # just the console
 The P4's hardware JPEG and H.264 encoders compress the picture, and one USB
 port presents a keyboard, two pointers and a disk to the target. At 1080p,
 MJPEG runs at about 20 fps on any board; H.264 at 25-27 fps on rev 3.x and
-about 7 on rev 1.x. From moving the mouse to seeing it: about 60 ms on rev 3.x. The console is one gzipped file of about 70 KB, with nothing
+8-12 on rev 1.x. From moving the mouse to seeing it: about 60 ms on rev 3.x in H.264, about 180 ms on rev 1.x in MJPEG. The console is one gzipped file of about 70 KB, with nothing
 fetched from outside.
 
 Video, input, recording, virtual media, reading the screen, security and

@@ -70,10 +70,10 @@ Measured at 1080p, on both silicon revisions:
 
 | | MJPEG | H.264 |
 |---|---|---|
-| Frame rate, Waveshare ESP32-P4-ETH (rev v1.3) | 20 fps | ~7 fps |
+| Frame rate, Waveshare ESP32-P4-ETH (rev v1.3) | 20 fps | 8 fps in motion, 12 on a still desktop |
 | Frame rate, Function EV (rev v3.2) | 23 fps | 25 fps at 1080p50, 27 at 1080p30 |
 | Idle screen | 0 kbit/s (unchanged frames are dropped) | 170 kbit/s |
-| Screen in motion | 8.5 Mbit/s | ~500 kbit/s |
+| Screen in motion | 8.5-20 Mbit/s | 0.5-2 Mbit/s |
 | Chip temperature at full load | 46 &deg;C (rev v1.3) | 34 &deg;C (rev v3.2) |
 
 Browsers decode H.264 through WebCodecs, and they only offer it on a secure page.

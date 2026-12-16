@@ -89,6 +89,12 @@ const char *kvm_board_name(void);
 const char *kvm_board_id(void);
 
 /**
+ * The image id of the same board with the other Wi-Fi chip, e.g. "p4-poe-db"
+ * on the PoE board's C6 image, or NULL when the board has no such twin.
+ */
+const char *kvm_board_twin_id(void);
+
+/**
  * Whether the header layout below was checked against the board in front of us
  * rather than only read off the vendor's diagram. The console says so, because
  * a pinout nobody has confirmed is a wire in the wrong place.

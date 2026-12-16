@@ -27,9 +27,56 @@
 
 static const char *TAG = "coproc";
 
+#if CONFIG_KVM_WIFI
+#include "esp_hosted.h"
+#include "kvm_board_header.h"
+
+/*
+ * Which chip this build expects on the other end, and which one answered.
+ * esp-hosted talks to any of them, so an image for the C6 board brought up on
+ * its C5 twin does not stop at the handshake. It runs with the wrong chip's
+ * settings, and the update below would write a C6 image into a C5. So the
+ * chip is checked once it answers, and the console names the right image.
+ */
+#if CONFIG_SLAVE_IDF_TARGET_ESP32C5
+#define WANT_CHIP "esp32c5"
+#elif CONFIG_SLAVE_IDF_TARGET_ESP32C6
+#define WANT_CHIP "esp32c6"
+#endif
+
+static char s_chip[12];
+static bool s_wrong_chip;
+
+static void check_chip(void)
+{
+    uint32_t id = 0;
+    if (esp_hosted_get_cp_info(&id, s_chip, sizeof(s_chip)) != ESP_OK || !s_chip[0]) {
+        s_chip[0] = '\0';
+        return; /* an early esp-hosted cannot say */
+    }
+#ifdef WANT_CHIP
+    if (strcmp(s_chip, WANT_CHIP) != 0) {
+        s_wrong_chip = true;
+        const char *twin = kvm_board_twin_id();
+        ESP_LOGE(TAG, "the Wi-Fi chip is an %s, this image is for an %s: install the %s image",
+                 s_chip, WANT_CHIP, twin ? twin : "right");
+    }
+#endif
+}
+
+static void chip_status(kvm_coproc_status_t *out)
+{
+    strlcpy(out->chip, s_chip, sizeof(out->chip));
+    if (s_wrong_chip) {
+        const char *twin = kvm_board_twin_id();
+        strlcpy(out->want_image, twin ? twin : "", sizeof(out->want_image));
+        out->wrong_chip = true;
+    }
+}
+#endif
+
 #if CONFIG_KVM_WIFI && defined(KVM_COPROC_VERSION)
 
-#include "esp_hosted.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -83,6 +130,7 @@ static bool newer(const unsigned a[3], const unsigned b[3])
 void kvm_coproc_on_up(void)
 {
     s_running = true;
+    check_chip();
     esp_hosted_coprocessor_fwver_t v = {0};
     if (esp_hosted_get_coprocessor_fwversion(&v) == ESP_OK && (v.major1 || v.minor1 || v.patch1)) {
         s_has_ver = true;
@@ -108,7 +156,8 @@ void kvm_coproc_status(kvm_coproc_status_t *out)
     }
     unsigned b[3];
     bundled_ver(b);
-    out->update = s_running && (!s_has_ver || newer(b, s_ver));
+    out->update = s_running && !s_wrong_chip && (!s_has_ver || newer(b, s_ver));
+    chip_status(out);
     portENTER_CRITICAL(&s_lock);
     out->state = s_state;
     out->percent = s_percent;
@@ -176,6 +225,9 @@ esp_err_t kvm_coproc_update_start(void)
     if (!s_running) {
         return ESP_ERR_INVALID_STATE; /* the co-processor is only up in a Wi-Fi mode */
     }
+    if (s_wrong_chip) {
+        return ESP_ERR_INVALID_ARG; /* the carried image is for the other chip */
+    }
     /* An app image header: magic 0xE9 first, the chip id at byte 12. */
     if (img_end - img_start < 24 || img_start[0] != 0xE9 ||
         (img_start[12] | (img_start[13] << 8)) != IMG_CHIP) {
@@ -203,11 +255,17 @@ esp_err_t kvm_coproc_update_start(void)
 
 void kvm_coproc_on_up(void)
 {
+#if CONFIG_KVM_WIFI
+    check_chip();
+#endif
 }
 
 void kvm_coproc_status(kvm_coproc_status_t *out)
 {
     memset(out, 0, sizeof(*out));
+#if CONFIG_KVM_WIFI
+    chip_status(out);
+#endif
 }
 
 esp_err_t kvm_coproc_update_start(void)

@@ -387,6 +387,27 @@ in through the expansion header. Build overlay: `boards/viewe_p4_pi.defaults`.
 
 <table>
 <tr>
+<td width="50%"><img src="board-poe-db.jpg" alt="Waveshare ESP32-P4-WIFI6-DB-POE-ETH board"></td>
+</tr>
+<tr>
+<td valign="top">
+
+**[Waveshare ESP32-P4-WIFI6-DB-POE-ETH](https://github.com/waveshareteam/ESP32-P4-WIFI6-DB-POE-ETH)**
+
+The ESP32-P4-WIFI6-POE-ETH with a dual-band **ESP32-C5** instead of the C6: an
+ESP32-P4NRW32X (rev 3.x only), 32 MB flash, PoE, microSD and a USB-A port for
+the target. Its schematic matches the PoE board apart from the co-processor and
+the camera connector, which is the 22-pin 0.5 mm (Pi 5) kind: use the C790's
+22-pin ribbon. As on the PoE board, on PoE the USB cable to the target needs its
+5 V wire cut. Build overlays: `boards/poe_p4.defaults` +
+`boards/poe_p4_rev3.defaults` + `boards/poe_db_p4.defaults`.
+
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
 <td width="50%"><img src="board-add.svg" width="320" alt="A dashed outline with a plus sign, standing in for a board that is not on the list yet"></td>
 </tr>
 <tr>

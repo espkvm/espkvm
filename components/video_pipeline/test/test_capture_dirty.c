@@ -212,6 +212,65 @@ static void test_even_edges(void)
     }
 }
 
+/* Change every stripe across the picture, as a full-screen video does. */
+static void move_all(uint8_t v)
+{
+    for (uint32_t y = 0; y < H; y++) {
+        put(5, y, v);
+        put(W - 5, y, v);
+    }
+}
+
+static void test_motion_probes_then_recovers(void)
+{
+    dirty_rect_t r[8];
+    setup(1920, 1080, true);
+    settle();
+    uint8_t v = 0x50;
+    for (int i = 0; i < 12; i++) { /* a film: every other frame repeats */
+        if (i % 2 == 0) {
+            move_all(++v);
+        }
+        scan();
+        CHECK(d.busy);
+        CHECK(take(i % 2, r) == 1 && is_whole(&r[0]));
+    }
+    /* Stops: whole fills until the hashes are learnt, then nothing to do. */
+    int whole = 0;
+    for (int i = 0; i < 12; i++) {
+        scan();
+        const int n = take(i % 2, r);
+        CHECK(n == 0 || (n == 1 && is_whole(&r[0])));
+        whole += n;
+    }
+    CHECK(!d.busy);
+    CHECK(whole >= 2 && whole <= DIRTY_CALM_FRAMES + 3);
+    CHECK(take(0, r) == 0 && take(1, r) == 0);
+    /* And small changes are found again, against the picture as it is now. */
+    put(200, 84, 0x99);
+    scan();
+    scan();
+    CHECK(take(0, r) == 1 && r[0].x == 192 && r[0].y == 80 && r[0].h == 16);
+    CHECK(take(1, r) == 1 && r[0].x == 192 && r[0].y == 80);
+    CHECK(!d.busy);
+}
+
+static void test_small_motion_never_probes(void)
+{
+    dirty_rect_t r[8];
+    setup(1920, 1080, true);
+    settle();
+    for (int i = 0; i < 8; i++) { /* a window a third of the screen */
+        for (uint32_t y = 0; y < 700; y++) {
+            put(100, y, (uint8_t)(0x50 + i));
+            put(700, y, (uint8_t)(0x50 + i));
+        }
+        scan();
+        CHECK(!d.busy);
+        CHECK(take(i % 2, r) == 1 && !is_whole(&r[0]));
+    }
+}
+
 int main(void)
 {
     mem = malloc(dirty_mem_bytes(MAXW, MAXH));
@@ -229,6 +288,8 @@ int main(void)
     test_last_stripe_and_segment();
     test_untracked();
     test_even_edges();
+    test_motion_probes_then_recovers();
+    test_small_motion_never_probes();
     free(mem);
     free(frame);
     if (failures) {

@@ -208,8 +208,23 @@ The ESP32-P4-WIFI6 with a C5 instead of the C6 and an ESP32-P4NRW32X. The pin
 table on Waveshare's documentation page matches the WIFI6 apart from the
 co-processor, so the overlay sets rev 3.x and the C5 profile and keeps the
 WIFI6's SDIO pull-ups; its schematic, published since, agrees. One difference:
-the camera connector is the 22-pin 0.5 mm kind, so a C790 needs a 15-to-22-pin
-ribbon. Not run on one yet.
+the camera connector is the 22-pin 0.5 mm kind: use the C790's 22-pin ribbon.
+Tested on hardware: Wi-Fi, a 1080p30 picture from a C792, keyboard and mouse.
+
+### Waveshare ESP32-P4-WIFI6-DB-POE-ETH (chip rev 3.x, 32 MB flash)
+
+```
+idf.py -B build.poe_db \
+  -D SDKCONFIG=build.poe_db/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/poe_p4.defaults;boards/poe_p4_rev3.defaults;boards/poe_db_p4.defaults" \
+  build
+```
+
+The PoE board with a C5 instead of the C6 and an ESP32-P4NRW32X. Its schematic
+has the PoE board's Ethernet, microSD, USB-A and 40-pin header on the same
+pins, and the C5 wired like the WIFI6-DB's, so the overlay goes on top of the
+PoE board's rev 3.x image and only swaps the co-processor. The camera connector
+is the 22-pin 0.5 mm kind: use the C790's 22-pin ribbon. Not run on one yet.
 
 ### Waveshare ESP32-P4-NANO-WIFI6-DB (chip rev 3.x, 16 MB flash)
 

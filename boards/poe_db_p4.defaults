@@ -1,0 +1,30 @@
+# Waveshare ESP32-P4-WIFI6-DB-POE-ETH
+#
+# The PoE board with a dual-band ESP32-C5 in place of the C6, and an NRW32X, so
+# rev 3.x only. Build it on top of the PoE board's rev 3.x image:
+#   idf.py -B build.poe_db -D SDKCONFIG=build.poe_db/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/poe_p4.defaults;boards/poe_p4_rev3.defaults;boards/poe_db_p4.defaults" build
+#
+# Read off its schematic (waveshareteam/ESP32-P4-WIFI6-DB-POE-ETH,
+# hardware/schematic/ESP32-P4-WIFI6-DB-POE-ETH-Schematic-V1.0.pdf) and the user
+# guide beside it. Everything but the co-processor matches the PoE board:
+#   Ethernet (IP101GRI, address 1): TX_EN 49, TXD0 34, TXD1 35, CRS_DV 28,
+#     RXD0 29, RXD1 30, MDC 31, MDIO 52, REF_CLK 50 in, PHY reset 51.
+#   microSD: CLK 43, CMD 44, D0-D3 39-42, 51k pull-ups, power on 45 (AO3401,
+#     active low).
+#   The 40-pin header, pin for pin.
+#   The HS OTG on a USB-A socket with switched 5 V, the CH343P console on 37/38
+#     behind the Type-C, BOOT on 35.
+# The C5 sits on CLK 18, CMD 19, D0-D3 14-17 with 51k pull-ups, reset 54 and
+# its IO2 on GPIO 6: the same wiring as the WIFI6-DB. One difference from the
+# C6 board: the camera connector H3 is the 22-pin 0.5 mm (Pi 5) kind.
+#
+# NOT YET RUN ON ONE.
+
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/p4-poe-db/manifest.json"
+
+# --- WiFi co-processor: an ESP32-C5 instead of the C6 ----------------------
+# Its pins are the ones esp-hosted's P4X Function EV + C5 preset declares.
+CONFIG_SLAVE_IDF_TARGET_ESP32C5=y
+CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5=y
+CONFIG_ESP_HOSTED_P4X_C5_DEV_BOARD_FUNC_BOARD=y
