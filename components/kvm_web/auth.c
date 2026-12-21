@@ -1760,11 +1760,8 @@ static esp_err_t auth_session_get(httpd_req_t *req)
         set_session_cookie(req, cookie, sizeof(cookie), token, false);
     }
 
-    /* The username is half of the credential: tell it only to a sign-in that
-       already holds it. Before that it is "", so an unauthenticated caller
-       cannot read the account name to aim a guess at, and the login form asks
-       the operator to type it rather than prefilling it. A viewer session,
-       which is signed in, still sees the fixed viewer name. */
+    /* The username is half of the credential: send it only to a sign-in that
+       holds it, "" before that. The viewer name is fixed, not a secret. */
     const char *who = view_only ? VIEWER_USER : (authenticated ? kvm_setting_str("sec_user") : "");
 
     char body[384];
