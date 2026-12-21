@@ -1760,6 +1760,10 @@ static esp_err_t auth_session_get(httpd_req_t *req)
         set_session_cookie(req, cookie, sizeof(cookie), token, false);
     }
 
+    /* The username is half of the credential: send it only to a sign-in that
+       holds it, "" before that. The viewer name is fixed, not a secret. */
+    const char *who = view_only ? VIEWER_USER : (authenticated ? kvm_setting_str("sec_user") : "");
+
     char body[384];
     snprintf(body, sizeof(body),
              "{\"required\":%s,\"authenticated\":%s,\"mustChange\":%s,\"user\":\"%s\","
@@ -1768,7 +1772,7 @@ static esp_err_t auth_session_get(httpd_req_t *req)
              /* Whether a viewing token exists, never what it is. */
              "\"viewToken\":%s,\"twoFactor\":%s,\"setupNetwork\":%s}",
              kvm_auth_required() ? "true" : "false", authenticated ? "true" : "false",
-             must_change ? "true" : "false", view_only ? VIEWER_USER : kvm_setting_str("sec_user"),
+             must_change ? "true" : "false", who,
              view_only ? "true" : "false", s_have_viewer ? "true" : "false",
              kvm_auth_token_exists() ? "true" : "false", s_totp_on ? "true" : "false",
              !setup_net_needed() ? "null"
