@@ -2,6 +2,12 @@
 
 All notable changes to ESP-KVM are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow semantic versioning while it is pre-1.0 (a new feature bumps the minor, a fix bumps the patch).
 
+## [Unreleased]
+
+### Security
+
+- `GET /api/v1/auth/session` no longer returns the account username to a caller that is not signed in: `user` is `""` until the session is authenticated. It is half of the credential, so there was no reason to hand it to anyone who can reach the page, and the login form now asks for it rather than prefilling it.
+
 ## [0.99.4] - 2026-12-16
 
 ### Added
