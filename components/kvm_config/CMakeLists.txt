@@ -9,11 +9,15 @@ idf_component_register(
         "pin_conflict.c"
         "usb_budget.c"
         "kvm_task.c"
+        "kvm_install_via.c"
+        "install_via_decide.c"
     INCLUDE_DIRS "include"
     REQUIRES
         espressif__cjson
         kvm_board
     PRIV_REQUIRES
+        app_update
+        esp_app_format
         esp_driver_tsens
         nvs_flash
 )

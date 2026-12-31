@@ -78,18 +78,11 @@ reset/addr) match the Waveshare reference and are inherited. The RMII data pins
 and the BOOT button GPIO should be taken from the board schematic and set in the
 overlay if a given board differs.
 
-## Configured from datasheets, not yet tested
+## Other boards
 
-These two boards have a build target configured entirely from their datasheets -
-each carries an ESP32-P4, a MIPI-CSI connector, USB OTG-HS, IP101 Ethernet and an
-onboard ESP32-C6 (same SDIO wiring as the Function EV), so in theory they should
-work. **Nobody has run ESP-KVM on either yet.** A few pins - the RMII data lines,
-the microSD lines, the BOOT button, and the chip revision - are only a
-best-guess from the reference design and are marked `CONFIRM` in the overlays;
-they may need correcting from the board schematic. Reports from anyone with the
-hardware are very welcome.
+These targets were configured from datasheets and schematics, not on a board of my own. Which of them owners have run, and which nobody has yet, is in the board table in the main README and in `untested` in boards.json. Pins marked `CONFIRM` in an overlay are still a guess from the reference design.
 
-### Waveshare ESP32-P4-NANO (chip rev unconfirmed, 16 MB flash)
+### Waveshare ESP32-P4-NANO (rev 1.x or 3.x, 16 MB flash)
 
 ```
 idf.py -B build.nano \
@@ -104,7 +97,7 @@ Its C6 SDIO and IP101 Ethernet management pins are documented and match the
 reference, so those are wired; see `boards/nano_p4.defaults` for the `CONFIRM`
 items.
 
-### Guition ESP32-P4-M3-Dev / JC-ESP32P4-M3 (chip rev unconfirmed, 16 MB flash)
+### Guition ESP32-P4-M3-Dev / JC-ESP32P4-M3 (rev 1.x or 3.x, 16 MB flash)
 
 ```
 idf.py -B build.guition \
@@ -345,6 +338,15 @@ order, and the P4's high-speed USB is on a Type-A socket with board-driven 5 V,
 so the lead to the target is an A-to-A cable with the 5 V wire cut. The shop
 and docs name a rev 3.x chip, the product photo a rev 1.x one, so it has a
 rev 3.x twin too (`waveshare_touch_lcd_7b_rev3.defaults`, `p4-touch-lcd-7b-rev3`).
+
+The XC (a round 3.4" 800x800 or 4" 720x720) is the 7B's layout again, with a
+rev 3.x chip only: `waveshare_p4_wifi6.defaults`, `waveshare_p4_wifi6_rev3.defaults`
+and then `waveshare_touch_lcd_xc.defaults`, published as `p4-touch-lcd-xc`.
+
+The X (one board behind the Touch-LCD-7, -8 and -10.1) is the same layout,
+rev 3.x only: `waveshare_touch_lcd_x.defaults` on the same stack, published as
+`p4-touch-lcd-x`. Its high-speed USB is a Type-C that takes power and does not
+give it, so a plain C-to-A cable goes to the target.
 
 The 4B (4", for an 86 wall box) is the Module-DEV-KIT layout:
 `moduledevkit_p4.defaults` and then `waveshare_touch_lcd_4b.defaults`, with a

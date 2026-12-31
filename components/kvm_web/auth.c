@@ -1236,7 +1236,7 @@ static const char *const k_view_get[] = {
     "/api/v1/notify/status",      "/api/v1/serial",            "/api/v1/serial/log",
     "/api/v1/netlog",             "/api/v1/netlog/log",        "/api/v1/tools",
     "/api/v1/tools/info",         "/api/v1/tls",               "/api/v1/pins",
-    "/api/v1/wifi/scan",          "/api/v1/viewers",
+    "/api/v1/wifi/scan",          "/api/v1/viewers",           "/api/v1/capabilities",
     /* The streams. Input over /ws and typing into /serial are dropped there. */
     "/ws",                        "/video",                    "/audio",
     "/serial",                    "/stream",
@@ -1980,13 +1980,20 @@ static esp_err_t auth_password_post(httpd_req_t *req)
     }
     char current[80] = {0};
     char next[80] = {0};
+    char user[40] = {0};
     setup_net_t net = {0};
     const bool need_net = setup_net_needed();
     const char *net_err = NULL;
     cJSON *j = cJSON_Parse(body);
     memset(body, 0, sizeof(body));
-    bool fields_ok = j && json_str_field(j, "current", current, sizeof(current)) &&
-                     json_str_field(j, "next", next, sizeof(next));
+    /* "user" is optional: the username changes only here, with the current
+     * password (#121). "next" may then be left out to keep the password. */
+    const bool has_user = j && cJSON_GetObjectItemCaseSensitive(j, "user");
+    const bool user_ok = !has_user || json_str_field(j, "user", user, sizeof(user));
+    const bool has_next = j && cJSON_GetObjectItemCaseSensitive(j, "next");
+    bool fields_ok = j && user_ok && json_str_field(j, "current", current, sizeof(current)) &&
+                     (has_next ? json_str_field(j, "next", next, sizeof(next))
+                               : has_user && s_have_password && !need_net);
     if (fields_ok && need_net) {
         net_err = setup_net_parse(j, &net);
     }
@@ -1995,7 +2002,15 @@ static esp_err_t auth_password_post(httpd_req_t *req)
         return send_json(req, "400 Bad Request",
                          "{\"error\":\"current and next passwords are required\"}");
     }
-    if (strlen(next) < 8) {
+    const size_t user_len = strlen(user);
+    if (has_user && (user_len == 0 || user_len > 31 || strcmp(user, VIEWER_USER) == 0 ||
+                     strspn(user, " ") == user_len)) {
+        memset(current, 0, sizeof(current));
+        memset(next, 0, sizeof(next));
+        return send_json(req, "400 Bad Request",
+                         "{\"error\":\"the username must be 1 to 31 characters and not 'viewer'\"}");
+    }
+    if (has_next && strlen(next) < 8) {
         return send_json(req, "400 Bad Request",
                          "{\"error\":\"the new password must be at least 8 characters\"}");
     }
@@ -2018,12 +2033,16 @@ static esp_err_t auth_password_post(httpd_req_t *req)
         return send_json(req, "403 Forbidden", "{\"error\":\"the current password is wrong\"}");
     }
     const bool first = !s_have_password;
-    esp_err_t err = store_password(next);
+    esp_err_t err = has_next ? store_password(next) : ESP_OK;
     memset(current, 0, sizeof(current));
     memset(next, 0, sizeof(next));
     if (err != ESP_OK) {
         return send_json(req, "500 Internal Server Error",
                          "{\"error\":\"the new password could not be stored\"}");
+    }
+    if (has_user && kvm_setting_set_str("sec_user", user) != ESP_OK) {
+        return send_json(req, "500 Internal Server Error",
+                         "{\"error\":\"the new username could not be stored\"}");
     }
     if (first) {
         kvm_profiles_welcome(); /* a new device: the console asks what it will see */
@@ -2035,7 +2054,8 @@ static esp_err_t auth_password_post(httpd_req_t *req)
     close_dead_sockets(req->handle); /* sockets opened under the old password go too */
     char cookie[192];
     set_session_cookie(req, cookie, sizeof(cookie), "", true);
-    ESP_LOGI(TAG, "password changed; all sessions ended");
+    ESP_LOGI(TAG, "%s%s changed; all sessions ended", has_next ? "password" : "",
+             has_user ? (has_next ? " and username" : "username") : "");
     if (need_net) {
         /* The restart is what closes the open hotspot. */
         setup_net_apply(&net);

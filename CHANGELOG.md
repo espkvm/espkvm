@@ -1,12 +1,38 @@
 # Changelog
 
-All notable changes to ESP-KVM are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow semantic versioning while it is pre-1.0 (a new feature bumps the minor, a fix bumps the patch).
+All notable changes to ESP-KVM are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [semantic versioning](https://semver.org/) from 1.0.0: a fix bumps the patch, a new feature the minor, and a change that breaks the API or the settings waits for the next major version.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-31
+
+What 1.0 means is in the [README](README.md#what-10-means).
+
+### Added
+
+- The web flasher can update a device and keep its settings. **Update, keep settings** writes only the new version to the spare slot, the way the console's update does, so the settings, the install id, the files and the rescue image stay. The device starts the new version on trial and goes back to the old one if it does not come up. The page checks the download against the release's SHA-256 and picks the image for the chip revision it reads. A device that does not run ESP-KVM yet, or has a partition table without 2 app slots, gets told to use Install instead.
+- Images for 2 more Waveshare display boards with a rev 3.x chip: the Touch-LCD-XC (round 3.4" and 4") and the Touch-LCD-7, -8 and -10.1, which share one board. Both have the same layout as the Touch-LCD-7B. Read off their schematics, not run on one yet. The screens stay dark for now.
+- The console in Russian and in Chinese, Simplified and Traditional, next to Belarusian and Lithuanian. Pick it in Settings, UI, Language. The Chinese translation is by Yiukam Leung (console#9).
+
 ### Security
 
-- `GET /api/v1/auth/session` no longer returns the account username to a caller that is not signed in: `user` is `""` until the session is authenticated. It is half of the credential, so there was no reason to hand it to anyone who can reach the page, and the login form now asks for it rather than prefilling it.
+- The device checks a release's signature before it installs it, from the update button or from the list of releases. It reads `sha256sums.txt.minisig` with the project's key built into the firmware, makes sure the signature is for the release asked for, and compares the image with the signed checksum before it can boot. A release without a good signature is not written. Releases before 0.88.0 were never signed and install from the list as before, and an uploaded file is not checked, so your own builds still go in.
+- The device no longer tells anyone who opens the sign-in page what the username is. `GET /api/v1/auth/session` sends `user` only to a signed-in session (#120).
+- The username changes only with the current password, in Settings, Security, Username and password. A settings save that changes it is refused, so an autofill, a script or someone at an open console cannot lock the owner out. `POST /api/v1/auth/password` takes the new `user`, and a settings file with another username imports without it (#121).
+- Text fields in Settings stay read-only until you click them, like the password fields. A password manager could fill a one-time code into Username and save it, which locked the owner out (console#7).
+
+### Changed
+
+- `GET /api/v1/capabilities` answers what `/api/capabilities` did, so every endpoint is under `/api/v1`. The old path still works.
+- The API docs list what was missing: the Tailscale, ESP-KVM Tools and Wi-Fi chip update endpoints, the release signature upload, the frame acks and USB screen messages on the WebSockets, and the Redfish collections. They also say what stays stable from 1.0 on, and that the tools for chasing a problem are left out of that.
+- The board list says which boards I test myself, which owners run, and which nobody has reported on yet.
+- With the update check on, the device count also gets how the running version was installed: downloaded by the device, uploaded from the console, a switch to the other slot, a rollback, written over USB, or a fresh flash. The device works it out at boot and shows it as `installVia` in `GET /api/v1/system/info`.
+
+### Fixed
+
+- Video goes over WebRTC again. Since 0.91.5 every WebRTC session failed at the start ("SRTP setup failed" in the log) and the console used the WebSocket instead. The software AES, on since that version, takes only whole blocks when it encrypts in place, and the video packets are rarely whole blocks.
+- The web flasher restarts the device after **Back up the flash** and **Check my board**. It used to leave the chip in the flashing mode, dark and off the network until RESET or a power cycle.
+- A device with the 7-inch DSI screen no longer restarts now and then. The display task ran out of stack drawing the pages, since 0.99.0.
 
 ## [0.99.4] - 2026-12-16
 

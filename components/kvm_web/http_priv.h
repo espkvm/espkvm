@@ -76,6 +76,7 @@ esp_err_t api_system_update_post(httpd_req_t *req);
 esp_err_t api_system_install_post(httpd_req_t *req);
 esp_err_t api_system_install_get(httpd_req_t *req);
 esp_err_t api_system_update_keep_post(httpd_req_t *req);
+esp_err_t api_system_update_signature_post(httpd_req_t *req);
 esp_err_t api_system_update_rollback_post(httpd_req_t *req);
 esp_err_t api_system_boot_slot_post(httpd_req_t *req);
 

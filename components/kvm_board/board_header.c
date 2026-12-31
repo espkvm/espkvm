@@ -113,6 +113,22 @@ static const kvm_board_header_t s_headers[] = {
 #define BOARD_ID_BASE "p4-touch-lcd-7b"
 #define BOARD_VERIFIED false
 
+#elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_XC
+/* A round 3.4" or 4" display board. Its 2x20 header is not described yet.
+ * Rev 3.x only, so its plain id is the rev 3.x image. */
+#define BOARD_HAS_HEADERS 0
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-XC"
+#define BOARD_ID "p4-touch-lcd-xc"
+#define BOARD_VERIFIED false
+
+#elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_X
+/* One board for the 7", 8" and 10.1" screens. Its 2x20 header is not described
+ * yet. Rev 3.x only, so its plain id is the rev 3.x image. */
+#define BOARD_HAS_HEADERS 0
+#define BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-X"
+#define BOARD_ID "p4-touch-lcd-x"
+#define BOARD_VERIFIED false
+
 #elif CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_4B
 /* A 4" display board for an 86 wall box. Its 2x14 header (Ethernet pairs
  * among the GPIOs, for the wall-box base board) is not described yet. */

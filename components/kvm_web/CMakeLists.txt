@@ -20,6 +20,7 @@ idf_component_register(
         "fw_install.c"
         "fw_watch.c"
         "fw_version.c"
+        "fw_sig.c"
         "ota_trial.c"
         "net_guard.c"
         "net_snap.c"
@@ -96,6 +97,7 @@ idf_component_register(
         kvm_board
         esp_http_client
         esp-tls
+        espressif__libsodium
         esp_driver_gpio
     EMBED_FILES
         "assets/index.html.gz"

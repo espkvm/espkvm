@@ -14,6 +14,7 @@
 #include "psa/crypto.h"
 
 #define CTR_CHUNK 512
+#define AES_BLOCK 16
 
 struct wr_aes {
     psa_key_id_t id;
@@ -54,7 +55,7 @@ void wr_aes_free(wr_aes_t *a)
 
 int wr_aes_ctr(wr_aes_t *a, const uint8_t iv[16], const uint8_t *in, uint8_t *out, size_t len)
 {
-    /* PSA has no "keystream only": encrypt zeros, in place (PSA allows it). */
+    /* PSA has no "keystream only": encrypt zeros, in place. */
     if (!in) {
         memset(out, 0, len);
         in = out;
@@ -73,11 +74,22 @@ int wr_aes_ctr(wr_aes_t *a, const uint8_t iv[16], const uint8_t *in, uint8_t *ou
      * call, for every viewer, ran that RAM out (and with it SDIO to the
      * Wi-Fi chip). 512 is a whole number of AES blocks, so the counter runs
      * on unbroken.
+     *
+     * The software AES takes only whole blocks in place, so the last partial
+     * block goes in from a copy.
      */
     for (size_t off = 0; off < len;) {
-        const size_t n = len - off > CTR_CHUNK ? CTR_CHUNK : len - off;
+        size_t n = len - off > CTR_CHUNK ? CTR_CHUNK : len - off;
+        const uint8_t *src = in + off;
+        uint8_t last[AES_BLOCK];
+        if (n >= AES_BLOCK) {
+            n -= n % AES_BLOCK;
+        } else {
+            memcpy(last, src, n);
+            src = last;
+        }
         size_t done = 0;
-        if (psa_cipher_update(&op, in + off, n, out + got, len - got, &done) != PSA_SUCCESS) {
+        if (psa_cipher_update(&op, src, n, out + got, len - got, &done) != PSA_SUCCESS) {
             psa_cipher_abort(&op);
             return -1;
         }

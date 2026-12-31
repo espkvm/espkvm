@@ -607,15 +607,15 @@ httpd_handle_t http_server_start(void)
      * and input die with a 404 on wss while every REST route still answers, which
      * looks like anything but a table that is one entry too small.
      *
-     * The count on 2026-10-25 is about 104 (count the `{.uri = ` rows across this
-     * component); the profiles' five took it there. Adding the log endpoint once
+     * The count on 2026-12-21 is 148 `{.uri = ` rows across this component, 2 of
+     * them on the port 80 server; the profiles' five took it past 104 in October. Adding the log endpoint once
      * took it from 44 to 45 and cost the keyboard; the recorder's routes took it
      * past 64.
      *
      * The check below now logs a failed registration rather than swallowing it, so
      * the next person gets a line instead of a mystery - but keep headroom anyway.
      */
-    cfg.max_uri_handlers = 148;
+    cfg.max_uri_handlers = 168;
 
     if (kvm_auth_init() != ESP_OK) {
         /* Without a working password store the only safe answer is not to
@@ -746,6 +746,8 @@ httpd_handle_t http_server_start(void)
     register_route(h, &u_stream);
     static const httpd_uri_t api_uris[] = {
         {.uri = "/api/capabilities", .method = HTTP_GET, .handler = api_capabilities_get},
+        /* The same under /api/v1 with everything else; the old path stays. */
+        {.uri = "/api/v1/capabilities", .method = HTTP_GET, .handler = api_capabilities_get},
         {.uri = "/api/v1/settings/schema", .method = HTTP_GET, .handler = api_settings_schema_get},
         {.uri = "/api/v1/pins", .method = HTTP_GET, .handler = api_pins_get},
         {.uri = "/api/v1/video/status", .method = HTTP_GET, .handler = api_video_status_get},
@@ -759,6 +761,9 @@ httpd_handle_t http_server_start(void)
          .handler = api_wifi_coproc_update_post},
         {.uri = "/api/v1/system/update", .method = HTTP_POST, .handler = api_system_update_post},
         {.uri = "/api/v1/system/update/keep", .method = HTTP_POST, .handler = api_system_update_keep_post},
+        {.uri = "/api/v1/system/update/signature",
+         .method = HTTP_POST,
+         .handler = api_system_update_signature_post},
         {.uri = "/api/v1/system/update/rollback", .method = HTTP_POST, .handler = api_system_update_rollback_post},
         {.uri = "/api/v1/system/log", .method = HTTP_GET, .handler = api_system_log_get},
         {.uri = "/api/v1/video/timing", .method = HTTP_GET, .handler = api_video_timing_get},

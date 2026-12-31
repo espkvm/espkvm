@@ -1,0 +1,29 @@
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-X (the 7", 8" and 10.1" HMI boards:
+# Touch-LCD-7, -8 and -10.1, SKU 30738/33673/33672)
+#
+# Stacked on the WIFI6 rev 3.x image:
+#   idf.py -B build.touchx -D SDKCONFIG=build.touchx/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_x.defaults" \
+#     build
+#
+# One board for three screen sizes, read off the published schematic
+# (ESP32-P4-WIFI6-Touch-LCD-X-Schematic.pdf, files.waveshare.com). What the KVM
+# touches is the WIFI6's layout, the same as the 7B:
+#   ESP32-P4-Core (ESP32-P4NRW32X in the docs, 32 MB flash). Only a rev 3.x image.
+#   ESP32-C6-MINI-1U over SDIO on GPIO 14-19 (51k pull-ups), CHIP_PU on 54,
+#   IO2 on 6.
+#   microSD CLK/CMD/D0-D3 on 43/44/39/40/41/42, its power through an AO3401
+#   off GPIO 45, active low.
+#   Capture I2C on 7/8 with 2.2k pull-ups, shared with the touch panel and the
+#   codecs.
+#   A 15-pin 1.0 mm camera connector in the Pi order, placed for the screen
+#   size (CAMERA-7, -8 or -10.1, one fitted). CSI_IO0 has a 10k pull-up and
+#   CSI_IO1 a resistor not fitted, so no reset pin.
+#   The P4's high-speed USB on the Type-C marked USB OTG. The board takes power
+#   from that port through an ideal-diode switch and does not drive it, so a
+#   plain C-to-A cable goes to the target. No Ethernet. Console on the CH343P
+#   Type-C, UART 37/38. BOOT on 35. A battery charger (ETA6003).
+#
+# The screen is not used yet. NOT YET VERIFIED ON HARDWARE.
+CONFIG_KVM_UPDATE_URL="https://fw.espkvm.io/firmware/p4-touch-lcd-x/manifest.json"
+CONFIG_KVM_BOARD_WAVESHARE_TOUCH_LCD_X=y

@@ -66,6 +66,9 @@ static const kvm_display_driver_t *const s_drivers[] = {
 };
 
 #define RENDER_TICK_MS 1000 /* how often the driver is handed fresh telemetry */
+/* The DSI panel's pages use close to 4 KB. The panel can be picked while the
+   task runs, so the size does not follow the setting. */
+#define DISPLAY_STACK 6144
 
 /*
  * The notice: a caller-owned takeover of the panel, written from another task.
@@ -645,7 +648,7 @@ void kvm_display_init(void)
     if (!s_notice_lock) {
         ESP_LOGW(TAG, "no memory for the notice lock; notices will be dropped");
     }
-    if (xTaskCreatePinnedToCore(display_task, "kvm_disp", 4096, NULL, tskIDLE_PRIORITY + 2, &s_task,
+    if (xTaskCreatePinnedToCore(display_task, "kvm_disp", DISPLAY_STACK, NULL, tskIDLE_PRIORITY + 2, &s_task,
                                 1) != pdPASS) {
         ESP_LOGW(TAG, "could not start the display task");
         s_task = NULL;

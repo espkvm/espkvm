@@ -54,6 +54,7 @@
 #include "kvm_webrtc.h"
 #endif
 #include "kvm_thermal.h"
+#include "kvm_install_via.h"
 #include "kvm_settings.h"
 #include "kvm_notify.h"
 #include "kvm_regions.h"
@@ -630,6 +631,8 @@ void app_main(void)
     /* Settings first: capability enable flags and every module's defaults read
      * from here. */
     ESP_ERROR_CHECK(kvm_settings_init());
+    /* Before anything makes the install id: a missing one means an erased flash. */
+    kvm_install_via_boot(s_boot_guard.swapped);
     apply_log_level();
     ESP_ERROR_CHECK(kvm_settings_subscribe(on_setting_changed, NULL));
     kvm_caps_init();

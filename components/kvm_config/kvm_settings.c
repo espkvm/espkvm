@@ -758,6 +758,9 @@ char *kvm_settings_schema_json(void)
              * the operator types a new one. */
             cJSON_AddBoolToObject(o, "secret", true);
         }
+        if (d->flags & KVM_SF_CREDENTIAL) {
+            cJSON_AddBoolToObject(o, "credential", true);
+        }
         if (d->flags & KVM_SF_ASCII) {
             cJSON_AddBoolToObject(o, "ascii", true);
         }
@@ -1134,6 +1137,32 @@ static esp_err_t check_vpn(const cJSON *root, char *err, size_t err_len)
     return ESP_OK;
 }
 
+/*
+ * The username is half of the sign-in. A save that changes it without the
+ * current password lets anything that writes settings (an autofill, a stolen
+ * session, a script) lock the owner out, so it changes only through
+ * POST /api/v1/auth/password. Repeating the value is fine: a settings file
+ * carries it.
+ */
+static esp_err_t check_credentials(const cJSON *root, char *err, size_t err_len)
+{
+    for (const cJSON *it = root->child; it; it = it->next) {
+        const int idx = find_index(it->string);
+        if (idx < 0 || !(s_table[idx].flags & KVM_SF_CREDENTIAL)) {
+            continue;
+        }
+        lock();
+        const bool same = strcmp(it->valuestring, eff((size_t)idx)->s) == 0;
+        unlock();
+        if (!same) {
+            return refuse("The username changes only together with the current password: "
+                          "Security, Username and password.",
+                          err, err_len);
+        }
+    }
+    return ESP_OK;
+}
+
 esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
 {
     if (err && err_len) {
@@ -1244,6 +1273,9 @@ esp_err_t kvm_settings_apply_json(const char *json, char *err, size_t err_len)
     }
     if (pin_err == ESP_OK) {
         pin_err = check_vpn(root, err, err_len);
+    }
+    if (pin_err == ESP_OK) {
+        pin_err = check_credentials(root, err, err_len);
     }
     if (pin_err == ESP_OK) {
         for (cJSON *it = root->child; it; it = it->next) {

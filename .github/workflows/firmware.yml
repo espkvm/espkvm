@@ -264,6 +264,14 @@ jobs:
           - id: p4-touch-lcd-7b-rev3
             build_dir: build.touch7b_rev3
             sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_7b.defaults;boards/waveshare_touch_lcd_7b_rev3.defaults
+          # The -XC (round 3.4" or 4") is the 7B's layout again, rev 3.x only.
+          - id: p4-touch-lcd-xc
+            build_dir: build.touchxc
+            sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_xc.defaults
+          # The -X (7", 8" and 10.1", one board) is that layout too, rev 3.x only.
+          - id: p4-touch-lcd-x
+            build_dir: build.touchx
+            sdkconfig_defaults: sdkconfig.defaults;boards/waveshare_p4_wifi6.defaults;boards/waveshare_p4_wifi6_rev3.defaults;boards/waveshare_touch_lcd_x.defaults
           - id: p4-touch-lcd-4b
             build_dir: build.touch4b
             sdkconfig_defaults: sdkconfig.defaults;boards/moduledevkit_p4.defaults;boards/waveshare_touch_lcd_4b.defaults
@@ -462,6 +470,16 @@ jobs:
           fi
           cat sha256sums.txt
 
+      # The Pages job puts the signed list next to the update manifests, so the
+      # console can hand it to the device with the image (fw_sig.c).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-sums
+          path: |
+            out/sha256sums.txt
+            out/sha256sums.txt.minisig
+          if-no-files-found: ignore
+
       - name: Build release notes from the changelog
         run: |
           # The tag is v.<version>; pull that version's section out of the
@@ -504,7 +522,7 @@ jobs:
           fi
 
   pages:
-    needs: build
+    needs: [build, release]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     # Publishing the update manifest is the convenience; the release above is
@@ -526,6 +544,11 @@ jobs:
           pattern: firmware-*
           path: out
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        continue-on-error: true   # a fork without the signing key has none
+        with:
+          name: signed-sums
+          path: signed
 
       # What the console (firmware/) and the browser flasher (flash/) read, one
       # set per board. The console's update check reads the plain .bin; the
@@ -535,7 +558,14 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           released="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          mkdir -p site
+          mkdir -p site/firmware
+          # The release's signed checksum list, once for every board. A manifest
+          # names it only when it is there.
+          sums=""
+          if [ -f signed/sha256sums.txt ] && [ -f signed/sha256sums.txt.minisig ]; then
+            cp signed/sha256sums.txt signed/sha256sums.txt.minisig site/firmware/
+            sums='"sums": "../sha256sums.txt", "minisig": "../sha256sums.txt.minisig",'
+          fi
           # The boards are whatever the build jobs actually produced - one
           # sha256sums-<board>.txt each. A hand-kept list here went stale twice
           # and silently published nothing for the boards it had missed.
@@ -563,6 +593,7 @@ jobs:
             "size": $(stat -c%s "out/${bin}"),
             "sha256": "$(sha256sum "out/${bin}" | cut -d' ' -f1)",
             "released": "${released}",
+            ${sums}
             "notes": "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${version}"
           }
           EOF
@@ -590,6 +621,8 @@ jobs:
           # the P4-ETH board there (its .bin filename inside the manifest is
           # relative, so the copied bin resolves alongside it).
           cp site/firmware/p4-eth/. site/firmware/ -r
+          # That copy sits one folder up, next to the signed list itself.
+          sed -i 's#"\.\./sha256sums#"sha256sums#g' site/firmware/manifest.json
           cp site/flash/p4-eth/. site/flash/ -r
 
           # fw.espkvm.io itself is only a file host; a person who opens it is

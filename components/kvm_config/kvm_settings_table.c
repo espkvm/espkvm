@@ -1921,6 +1921,7 @@ static const kvm_setting_t s_settings[] = {
     {
         .key = "sec_user", .section = "security", .group = "Access", .type = KVM_VT_STR,
         .title = "Username", .def_str = "admin", .max_len = 31, .requires_cap = KVM_CAP_HTTPS,
+        .flags = KVM_SF_CREDENTIAL,
     },
     {
         .key = "agent_api", .section = "security", .group = "Access", .type = KVM_VT_BOOL,
@@ -2044,7 +2045,8 @@ static const kvm_setting_t s_settings[] = {
         .title = "Offer firmware updates",
         .help = "The browser asks the address below whether a newer build exists and offers to "
                 "install it. With the project's own address it also tells check.espkvm.io, once "
-                "a day and again after an update, this device's random id, its board, its version and the chip revision, so "
+                "a day and again after an update, this device's random id, its board, its version, how that "
+                "version was installed (from the console or over USB) and the chip revision, so "
                 "the author can count the devices in use. The counts also go on to Google "
                 "Analytics, under a hash of the id, never the id or your address. The id is not taken from the hardware; "
                 "erasing the flash makes a new one. The device itself asks only when New firmware "

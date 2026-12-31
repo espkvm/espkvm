@@ -37,18 +37,20 @@ and use [Discussions](https://github.com/espkvm/espkvm/discussions) for ideas.
 - Timelapse to the microSD card: one keyframe every few seconds or minutes, played at 25 fps
 - A dashcam: the last stretch of the screen kept in memory or on the microSD card, and saved as an MP4 with chapters when a stop screen shows, a phrase appears or the power drops - and sent to Telegram as a video
 - A status screen on the device itself (I2C OLED, round SPI LCD, or a 7-inch DSI touch screen with the target's picture, buttons and an on-screen keyboard) - link, address, capture and health without a browser; on the round LCD also a scannable code for joining the rescue hotspot, and a ring that fills while the recovery button is held
+- A USB network interface to the target
+- A VNC server - reach the target from any VNC client, no browser
+- Signed updates - a release is checked against the project's signature before it can boot. USB, the browser flasher and an uploaded file still take any image, so your own builds and forks keep working
 
 ## Planned
 
-- **More supported boards**
+- **More supported boards** - M5Stack Unit PoE-P4X and CoreP4X next
+- **Actions** - your own buttons that send an HTTP request or an MQTT message, for smart plugs and relays, also as the power button where there is no ATX wiring
 - **Install your own EDID** - the built-in profiles cover the common cases; this takes a binary from a monitor that works, for the target that only likes its own
 
 ## Under consideration
 
-- A USB network interface to the target
-- A VNC server - reach the target from any VNC client, no browser
 - Serving a USB drive plugged into the device as the target's virtual media
 - Yggdrasil - a decentralised overlay as an alternative to the WireGuard/Tailscale backends
-- Signed updates - the device checks an image's signature before it installs it over the network (OTA, URL, the release list); USB and the browser flasher still take any image, so own builds and forks keep working. No eFuses are burned. Secure boot itself locks a board to one key for good, so it stays the owner's choice, with the owner's own key
+- Secure boot with the owner's own key - it locks a board to that key for good, so it stays the owner's choice
 
 Have a use case that is not here? Open a discussion.

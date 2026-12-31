@@ -45,6 +45,9 @@ enum {
                                  bit, a column per setting. */
     KVM_SF_ASCII = 1u << 7,   /**< a STR of printable ASCII only (0x20-0x7e) */
     KVM_SF_LINES = 1u << 8,   /**< a STR of several lines: the console shows a text box */
+    KVM_SF_CREDENTIAL = 1u << 9, /**< part of the sign-in: changes only through
+                                    POST /api/v1/auth/password with the current
+                                    password. A settings save may only repeat it. */
 };
 
 typedef struct {

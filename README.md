@@ -78,7 +78,7 @@ Useful for what it does today, and honest about the rest.
 | Recording, screenshots, dashcam, timelapse | works; on a microSD card |
 | Reading a text screen as text, watching it for words | works; text modes only |
 | Macros, runbooks, a scheduler | works |
-| The console in another language | new; Belarusian so far, [more welcome](docs/TRANSLATING.md) |
+| The console in another language | new; Belarusian, Chinese (Simplified and Traditional), Lithuanian and Russian, [more welcome](docs/TRANSLATING.md) |
 | A command palette (Ctrl+K), your own buttons on the bar | new; the palette also finds every setting by name |
 | Notifications to Telegram, ntfy, a webhook or the browser, with a screenshot | works |
 | Power, reset and Wake-on-LAN, the power and disk lights | works; power needs an optocoupler or a relay |
@@ -115,12 +115,25 @@ What is coming next is in the [roadmap](ROADMAP.md).
 
 **Do not put this on the public internet.** It has a login, two-factor sign-in
 and TLS, and has had a security review of my own but not an external one. Secure
-boot and flash encryption are off. Each release's checksums are signed, so a
-download can be checked before it is flashed
+boot and flash encryption are off. Each release's checksums are signed: the device
+checks them before it installs a release, and you can check a
+download before you flash it
 ([docs/FLASHING.md](docs/FLASHING.md#checking-a-download)). The minisign public
 key is `RWT4vgu3y5NjVA5BZXZvWztNO983re08arr7Q+YZKb7G+xeXpm3m1fcg`. Keep it on
 a network you trust, or reach it over the Tailscale or WireGuard built into it
 ([docs/SETUP.md](docs/SETUP.md#reaching-it-from-outside-tailscale-or-wireguard)).
+
+## What 1.0 means
+
+ESP-KVM has settled. From 1.0 on, this stays the same:
+
+- **The API stays.** Everything under `/api/v1` keeps working through 1.x. New fields can appear, but nothing is removed or changes meaning. Setting names count as API too. A change that breaks this waits for 2.0. The details are in [docs/API.md](docs/API.md#stability).
+- **Your settings stay.** An update keeps them, and so does a rollback. A settings file exported from the console on one 1.x version imports into a later one.
+- **Versions follow semver.** 1.x.0 adds things, 1.x.y fixes them.
+- **Updates are signed.** The device checks the project's signature before it installs a release. Your own builds still install from a file or over USB.
+- **The board list says who ran what.** It says which boards I run myself, which owners run, and which nobody has reported on yet.
+
+Still keep it off the public internet, see the warning above.
 
 ## Hardware
 
@@ -139,19 +152,19 @@ The M5Stack Unit PoE-P4 takes its own [Add-on Display In](https://shop.m5stack.c
 
 | Board | Network | Chip revision | |
 |---|---|---|---|
-| [Waveshare ESP32-P4-ETH](https://espkvm.io/boards/p4-eth/) | Ethernet | 1.x or 3.x | tested |
-| [Espressif ESP32-P4 Function EV](https://espkvm.io/boards/funcev/) | Ethernet, Wi-Fi | 1.x or 3.x | tested |
-| [Waveshare ESP32-P4-NANO](https://espkvm.io/boards/p4-nano/) | Ethernet, Wi-Fi | 1.x or 3.x | tested |
-| [Guition ESP32-P4-M3-Dev](https://espkvm.io/boards/p4-guition/) | Ethernet, Wi-Fi | 1.x or 3.x | tested |
-| [Waveshare ESP32-P4-WIFI6-POE-ETH](https://espkvm.io/boards/p4-poe/) | Ethernet with PoE, Wi-Fi | 1.x or 3.x | tested |
-| [Waveshare ESP32-P4-WIFI6](https://espkvm.io/boards/p4-wifi6/) | Wi-Fi only | 1.x or 3.x | tested |
-| [Waveshare ESP32-P4-WIFI6-DEV-KIT](https://espkvm.io/boards/p4-wifi6-devkit/) | Ethernet with PoE, Wi-Fi | 1.x or 3.x | tested |
-| [DFRobot FireBeetle 2 ESP32-P4](https://espkvm.io/boards/firebeetle2-p4/) | Wi-Fi only | 1.x | tested |
-| [M5Stack Unit PoE-P4](https://espkvm.io/boards/m5-poe-p4/) | Ethernet with PoE | 1.x | tested |
-| [Waveshare ESP32-P4-NANO-WIFI6-DB](https://espkvm.io/boards/p4-nano-wifi6-db/) | Ethernet, 5 GHz Wi-Fi | 3.x | tested |
-| [Waveshare ESP32-P4-Module-DEV-KIT](https://espkvm.io/boards/p4-module-devkit/) | Ethernet, Wi-Fi | 1.x or 3.x | tested |
+| [Waveshare ESP32-P4-ETH](https://espkvm.io/boards/p4-eth/) | Ethernet | 1.x or 3.x | tested by me on 1.x, by owners on 3.x |
+| [Espressif ESP32-P4 Function EV](https://espkvm.io/boards/funcev/) | Ethernet, Wi-Fi | 1.x or 3.x | tested by me on 3.x, 1.x not yet |
+| [Waveshare ESP32-P4-NANO](https://espkvm.io/boards/p4-nano/) | Ethernet, Wi-Fi | 1.x or 3.x | tested by owners on 3.x, 1.x not yet |
+| [Guition ESP32-P4-M3-Dev](https://espkvm.io/boards/p4-guition/) | Ethernet, Wi-Fi | 1.x or 3.x | tested by owners |
+| [Waveshare ESP32-P4-WIFI6-POE-ETH](https://espkvm.io/boards/p4-poe/) | Ethernet with PoE, Wi-Fi | 1.x or 3.x | tested by owners |
+| [Waveshare ESP32-P4-WIFI6](https://espkvm.io/boards/p4-wifi6/) | Wi-Fi only | 1.x or 3.x | tested by owners |
+| [Waveshare ESP32-P4-WIFI6-DEV-KIT](https://espkvm.io/boards/p4-wifi6-devkit/) | Ethernet with PoE, Wi-Fi | 1.x or 3.x | tested by owners |
+| [DFRobot FireBeetle 2 ESP32-P4](https://espkvm.io/boards/firebeetle2-p4/) | Wi-Fi only | 1.x | tested by owners |
+| [M5Stack Unit PoE-P4](https://espkvm.io/boards/m5-poe-p4/) | Ethernet with PoE | 1.x | tested by me |
+| [Waveshare ESP32-P4-NANO-WIFI6-DB](https://espkvm.io/boards/p4-nano-wifi6-db/) | Ethernet, 5 GHz Wi-Fi | 3.x | tested by owners |
+| [Waveshare ESP32-P4-Module-DEV-KIT](https://espkvm.io/boards/p4-module-devkit/) | Ethernet, Wi-Fi | 1.x or 3.x | tested by owners |
 | [Espressif ESP32-P4X-C5-Function-EV](https://espkvm.io/boards/funcev-c5/) | Ethernet, 5 GHz Wi-Fi | 3.x | untested |
-| [Waveshare ESP32-P4-WIFI6-DB](https://espkvm.io/boards/p4-wifi6-db/) | 5 GHz Wi-Fi only | 3.x | tested |
+| [Waveshare ESP32-P4-WIFI6-DB](https://espkvm.io/boards/p4-wifi6-db/) | 5 GHz Wi-Fi only | 3.x | tested by owners |
 | [Waveshare ESP32-P4-WIFI6-DB-POE-ETH](https://espkvm.io/boards/p4-poe-db/) | Ethernet with PoE, 5 GHz Wi-Fi | 3.x | untested |
 | [VIEWE ESP32-P4-Pi](https://espkvm.io/boards/viewe-p4-pi/) | Ethernet, Wi-Fi | 1.x | untested |
 | [M5Stack Unit PoE-P4X](https://espkvm.io/boards/m5-poe-p4x/) | Ethernet with PoE | 3.x | untested |
@@ -159,10 +172,12 @@ The M5Stack Unit PoE-P4 takes its own [Add-on Display In](https://shop.m5stack.c
 | [SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)](https://espkvm.io/boards/sparkfun-p4-wifi/) | 5 GHz Wi-Fi only | 3.x | untested |
 | [Waveshare ESP32-P4-WIFI6-Touch-LCD-7B](https://espkvm.io/boards/waveshare-touch-lcd/) | Wi-Fi only | 1.x or 3.x | untested; a 7" display board |
 | [Waveshare ESP32-P4-WIFI6-Touch-LCD-4B](https://espkvm.io/boards/waveshare-touch-lcd-4b/) | Wi-Fi; Ethernet on its pin header | 1.x or 3.x | untested; a 4" display board |
-| [JetKVM Mini](https://espkvm.io/boards/jetkvm-mini/) | Ethernet | 3.x | tested; a finished box, capture built in |
-| [JetKVM Mini W](https://espkvm.io/boards/jetkvm-mini-w/) | 5 GHz Wi-Fi only | 3.x | tested; the Mini with Wi-Fi |
+| [Waveshare ESP32-P4-WIFI6-Touch-LCD-XC](https://espkvm.io/boards/waveshare-touch-lcd-xc/) | Wi-Fi only | 3.x | untested; a round 3.4" or 4" display board |
+| [Waveshare ESP32-P4-WIFI6-Touch-LCD-7/8/10.1](https://espkvm.io/boards/waveshare-touch-lcd-x/) | Wi-Fi only | 3.x | untested; a 7", 8" or 10.1" display board |
+| [JetKVM Mini](https://espkvm.io/boards/jetkvm-mini/) | Ethernet | 3.x | tested by me; a finished box, capture built in |
+| [JetKVM Mini W](https://espkvm.io/boards/jetkvm-mini-w/) | 5 GHz Wi-Fi only | 3.x | tested by me; the Mini with Wi-Fi |
 
-"Untested" means nobody has run the image on that board yet. If you have one,
+"Tested by me" is a board on my desk. "Tested by owners" means people with that board run ESP-KVM on it. "Untested" means nobody has reported back from that board yet. If you have one,
 say how it went. Another P4 board? [Every ESP32-P4
 board I have looked at](https://espkvm.io/boards/all/) says whether it can work. Rev 3.x silicon runs H.264 three
 times faster at 1080p, and it takes its own image: the boot log prints the

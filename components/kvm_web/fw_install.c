@@ -13,10 +13,12 @@
  */
 #include "cJSON.h"
 #include "fw_install.h"
+#include "fw_sig.h"
 #include "fw_version.h"
 
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_tls_errors.h"
 #include "esp_transport.h"
@@ -29,6 +31,7 @@
 #include "freertos/task.h"
 #include "kvm_board_header.h"
 #include "kvm_display.h"
+#include "kvm_install_via.h"
 #include "kvm_notify.h"
 #include "kvm_settings.h"
 #include "web_priv.h"
@@ -38,13 +41,14 @@
 #include <string.h>
 
 #include "mbedtls/ssl.h"
+#include "psa/crypto.h"
 
 static const char *TAG = "fw_install";
 
 /* Where the images live. Not a setting: this points the device at somewhere to
  * download and run code from, so it is a compile-time constant and the only
  * thing the operator supplies is which published tag to take. */
-#define RELEASE_URL_FMT "https://github.com/espkvm/espkvm/releases/download/%s/espkvm-%s-%s.bin"
+#define RELEASE_FILE_FMT "https://github.com/espkvm/espkvm/releases/download/%s/%s"
 
 /* Long enough for the URL above with the longest tag and board id. */
 #define URL_MAX 256
@@ -67,6 +71,8 @@ static fw_install_status_t s_status;
 static char s_version[FW_INSTALL_VERSION_MAX];
 static const char *s_title = "UPDATE"; /* on the display: "ROLLBACK" to an older one */
 static uint32_t s_trial_s; /* see kvm_ota_trial.h; 0 = none */
+/* The download's SHA-256, when the release is signed. */
+static psa_hash_operation_t s_hash;
 
 /*
  * The lock is a spinlock, so what happens under it has to be short - it runs
@@ -248,6 +254,10 @@ static esp_err_t do_arm_and_boot(void *a)
     if (kvm_ota_trial_arm(target, s_trial_s) != ESP_OK) {
         return ESP_ERR_INVALID_STATE; /* reported as "could not store the trial" */
     }
+    esp_app_desc_t d;
+    if (esp_ota_get_partition_description(target, &d) == ESP_OK) {
+        kvm_install_via_mark("url", d.version);
+    }
     return esp_ota_set_boot_partition(target);
 }
 
@@ -298,28 +308,22 @@ static void fail(esp_http_client_handle_t http, esp_ota_handle_t ota, const char
         esp_http_client_cleanup(http);
     }
     drop_tls();
+    psa_hash_abort(&s_hash);
     ESP_LOGE(TAG, "%s", why);
     kvm_display_notice(s_title, "failed", -1, 10000);
     set_state(FW_INSTALL_FAILED, -1, why);
 }
 
-static void install_task(void *arg)
+/*
+ * Open a release download, following GitHub's redirect to its storage host.
+ *
+ * On success *http is open on the final answer, with *status and *total (the
+ * length, or -1) read from it. Otherwise the reason comes back for fail(), and
+ * *http is whatever is left to clean up (or NULL).
+ */
+static const char *open_release(const char *url, esp_http_client_handle_t *http, int *status,
+                                int64_t *total)
 {
-    (void)arg;
-
-    char url[URL_MAX];
-    snprintf(url, sizeof(url), RELEASE_URL_FMT, s_version, s_version, kvm_board_id());
-    ESP_LOGW(TAG, "installing %s from %s", s_version, url);
-    kvm_display_notice(s_title, "fetching", 0, 60000);
-    set_state(FW_INSTALL_RUNNING, -1, "asking GitHub for the image");
-
-    const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
-    if (!target) {
-        fail(NULL, 0, "no second app slot to write into");
-        install_task_end();
-        return;
-    }
-
     esp_http_client_config_t cfg = {
         .url = url,
         .timeout_ms = HTTP_TIMEOUT_MS,
@@ -343,11 +347,9 @@ static void install_task(void *arg)
         /* ChaCha20, not the hardware AES (see kvm_web_chacha_transport). */
         .transport = (s_tls = kvm_web_chacha_transport()),
     };
-    esp_http_client_handle_t http = esp_http_client_init(&cfg);
-    if (!http) {
-        fail(NULL, 0, "could not start an HTTPS client");
-        install_task_end();
-        return;
+    *http = esp_http_client_init(&cfg);
+    if (!*http) {
+        return "could not start an HTTPS client";
     }
 
     /*
@@ -360,17 +362,14 @@ static void install_task(void *arg)
      * there. set_redirection() takes the Location and re-points the client;
      * the connection has to be reopened onto the new host.
      */
-    esp_err_t err = ESP_OK;
-    int64_t total = 0;
-    int status = 0;
     int mem_retries = 0;
     for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        err = esp_http_client_open(http, 0);
+        esp_err_t err = esp_http_client_open(*http, 0);
         if (err != ESP_OK && cfg.transport && tls_out_of_memory() && mem_retries < TLS_MEM_RETRIES) {
             mem_retries++;
             ESP_LOGW(TAG, "TLS out of memory; trying again in %d s (%d/%d)", TLS_MEM_WAIT_MS / 1000,
                      mem_retries, TLS_MEM_RETRIES);
-            esp_http_client_close(http);
+            esp_http_client_close(*http);
             vTaskDelay(pdMS_TO_TICKS(TLS_MEM_WAIT_MS));
             hop--;
             continue;
@@ -378,37 +377,173 @@ static void install_task(void *arg)
         if (err != ESP_OK && cfg.transport) {
             /* A host without ChaCha20: start over with the default suites. */
             ESP_LOGI(TAG, "no ChaCha20 there; trying the default cipher suites");
-            esp_http_client_cleanup(http);
+            esp_http_client_cleanup(*http);
             drop_tls();
             cfg.transport = NULL;
-            http = esp_http_client_init(&cfg);
-            if (!http) {
-                fail(NULL, 0, "could not start an HTTPS client");
-                install_task_end();
-                return;
+            *http = esp_http_client_init(&cfg);
+            if (!*http) {
+                return "could not start an HTTPS client";
             }
             hop = -1;
             continue;
         }
         if (err != ESP_OK) {
-            fail(http, 0, "could not reach GitHub - is the device online?");
-            install_task_end();
-            return;
+            return "could not reach GitHub - is the device online?";
         }
-        total = esp_http_client_fetch_headers(http);
-        status = esp_http_client_get_status_code(http);
-        if (status != 301 && status != 302 && status != 303 && status != 307 &&
-            status != 308) {
-            break;
+        *total = esp_http_client_fetch_headers(*http);
+        *status = esp_http_client_get_status_code(*http);
+        if (*status != 301 && *status != 302 && *status != 303 && *status != 307 &&
+            *status != 308) {
+            return NULL;
         }
         if (hop == MAX_REDIRECTS) {
-            fail(http, 0, "the download redirected too many times");
-            install_task_end();
-            return;
+            return "the download redirected too many times";
         }
-        esp_http_client_set_redirection(http);
-        esp_http_client_close(http);
+        esp_http_client_set_redirection(*http);
+        esp_http_client_close(*http);
     }
+    return "the download redirected too many times";
+}
+
+static void close_release(esp_http_client_handle_t http)
+{
+    if (http) {
+        esp_http_client_close(http);
+        esp_http_client_cleanup(http);
+    }
+    drop_tls();
+}
+
+/* A small file of the release, whole, NUL-terminated. NULL when it went right. */
+static const char *fetch_release_file(const char *name, char *buf, size_t cap, size_t *len)
+{
+    char url[URL_MAX];
+    snprintf(url, sizeof(url), RELEASE_FILE_FMT, s_version, name);
+    esp_http_client_handle_t http = NULL;
+    int status = 0;
+    int64_t total = 0;
+    const char *why = open_release(url, &http, &status, &total);
+    if (!why && status == 404) {
+        why = "this release has no signature";
+    } else if (!why && status != 200) {
+        why = "the signature download failed";
+    }
+    size_t n = 0;
+    int stalls = 0;
+    while (!why) {
+        if (n + 1 >= cap) {
+            why = "the signature files are too large";
+            break;
+        }
+        const int got = esp_http_client_read(http, buf + n, cap - 1 - n);
+        if (got == -ESP_ERR_HTTP_EAGAIN && ++stalls <= MAX_STALLS) {
+            continue;
+        }
+        if (got < 0) {
+            why = "the signature download broke off";
+        } else if (got == 0) {
+            break;
+        }
+        stalls = 0;
+        n += got > 0 ? (size_t)got : 0;
+    }
+    close_release(http);
+    if (!why && total > 0 && (int64_t)n != total) {
+        why = "the signature download stopped part-way";
+    }
+    buf[why ? 0 : n] = '\0';
+    *len = n;
+    return why;
+}
+
+/*
+ * Check the release's signature and take the image's SHA-256 from it.
+ *
+ * Releases older than 0.88.0 were published without one: those install as
+ * before, and the panel says so. Everything newer must carry a good signature
+ * from the project's key, for the release asked for, with a line for this
+ * board's image.
+ */
+static const char *check_release(const char *image, bool *checked, uint8_t sha256[32])
+{
+    *checked = false;
+    if (!fw_sig_expected(s_version)) {
+        ESP_LOGW(TAG, "%s was released before signing; no signature to check", s_version);
+        return NULL;
+    }
+    set_state(FW_INSTALL_RUNNING, -1, "checking the release signature");
+    char *sums = heap_caps_malloc(FW_SIG_SUMS_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *sig = heap_caps_malloc(FW_SIG_MINISIG_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const char *why = NULL;
+    size_t sums_len = 0, sig_len = 0;
+    if (!sums || !sig) {
+        why = "out of memory";
+    }
+    if (!why) {
+        why = fetch_release_file("sha256sums.txt.minisig", sig, FW_SIG_MINISIG_MAX, &sig_len);
+    }
+    if (!why) {
+        why = fetch_release_file("sha256sums.txt", sums, FW_SIG_SUMS_MAX, &sums_len);
+    }
+    if (!why) {
+        const fw_sig_result_t r = fw_sig_check(FW_SIG_PUBKEY, sums, sums_len, sig, s_version, image, sha256);
+        if (r != FW_SIG_OK) {
+            why = fw_sig_why(r);
+        }
+    }
+    free(sums);
+    free(sig);
+    *checked = !why;
+    if (*checked) {
+        ESP_LOGI(TAG, "%s: signature checked", s_version);
+    }
+    return why;
+}
+
+static void install_task(void *arg)
+{
+    (void)arg;
+
+    char image[128];
+    snprintf(image, sizeof(image), "espkvm-%s-%s.bin", s_version, kvm_board_id());
+    char url[URL_MAX];
+    snprintf(url, sizeof(url), RELEASE_FILE_FMT, s_version, image);
+    ESP_LOGW(TAG, "installing %s from %s", s_version, url);
+    kvm_display_notice(s_title, "fetching", 0, 60000);
+    set_state(FW_INSTALL_RUNNING, -1, "asking GitHub for the image");
+
+    const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
+    if (!target) {
+        fail(NULL, 0, "no second app slot to write into");
+        install_task_end();
+        return;
+    }
+
+    bool checked = false;
+    uint8_t want[32];
+    const char *why = check_release(image, &checked, want);
+    if (why) {
+        fail(NULL, 0, why);
+        install_task_end();
+        return;
+    }
+    s_hash = psa_hash_operation_init();
+    if (checked && (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&s_hash, PSA_ALG_SHA_256) != PSA_SUCCESS)) {
+        fail(NULL, 0, "could not start the image check");
+        install_task_end();
+        return;
+    }
+
+    esp_http_client_handle_t http = NULL;
+    int64_t total = 0;
+    int status = 0;
+    why = open_release(url, &http, &status, &total);
+    if (why) {
+        fail(http, 0, why);
+        install_task_end();
+        return;
+    }
+    esp_err_t err = ESP_OK;
 
     if (status == 404) {
         fail(http, 0, "that release has no image for this board");
@@ -416,9 +551,9 @@ static void install_task(void *arg)
         return;
     }
     if (status != 200) {
-        char why[64];
-        snprintf(why, sizeof(why), "the download answered %d", status);
-        fail(http, 0, why);
+        char text[64];
+        snprintf(text, sizeof(text), "the download answered %d", status);
+        fail(http, 0, text);
         install_task_end();
         return;
     }
@@ -467,10 +602,10 @@ static void install_task(void *arg)
                 continue;
             }
             free(chunk);
-            char why[80];
-            snprintf(why, sizeof(why), "the download broke off after %lld of %lld bytes",
+            char text[80];
+            snprintf(text, sizeof(text), "the download broke off after %lld of %lld bytes",
                      (long long)received, (long long)total);
-            fail(http, ota, why);
+            fail(http, ota, text);
             install_task_end();
             return;
         }
@@ -495,6 +630,12 @@ static void install_task(void *arg)
             install_task_end();
             return;
         }
+        if (checked && psa_hash_update(&s_hash, (const uint8_t *)chunk, (size_t)n) != PSA_SUCCESS) {
+            free(chunk);
+            fail(http, ota, "could not check the image");
+            install_task_end();
+            return;
+        }
         received += n;
         if (total > 0) {
             const int pct = (int)(received * 100 / total);
@@ -512,6 +653,12 @@ static void install_task(void *arg)
 
     set_state(FW_INSTALL_RUNNING, 100, "checking the image");
     kvm_display_notice(s_title, "verifying", 100, 30000);
+    /* The bytes against the signed list, before the image can ever boot. */
+    if (checked && psa_hash_verify(&s_hash, want, sizeof(want)) != PSA_SUCCESS) {
+        fail(NULL, ota, "the image does not match the signed release");
+        install_task_end();
+        return;
+    }
     err = flash_run(do_ota_end, &ota);
     if (err != ESP_OK) {
         fail(NULL, 0, err == ESP_ERR_OTA_VALIDATE_FAILED
@@ -529,7 +676,9 @@ static void install_task(void *arg)
 
     ESP_LOGW(TAG, "%s written to %s, restarting", s_version, target->label);
     kvm_display_notice(s_title, "restarting", 100, 20000);
-    set_state(FW_INSTALL_DONE, 100, "installed; restarting");
+    set_state(FW_INSTALL_DONE, 100,
+              checked ? "installed, signature checked; restarting"
+                      : "installed, released before signing; restarting");
     /*
      * Time for the console to read the status above and put its restart screen
      * up. Nothing is lost if it does not - the image is armed either way, and

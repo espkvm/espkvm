@@ -15,6 +15,9 @@ cc -std=c11 -Wall -Wextra -O2 -I "$here/.." \
 cc -std=c11 -Wall -Wextra -O2 -I "$here/../include" \
    "$here/test_usb_budget.c" "$here/../usb_budget.c" -o "$out/test_usb_budget"
 "$out/test_usb_budget"
+cc -std=c11 -Wall -Wextra -O2 -I "$here/../include" \
+   "$here/test_install_via.c" "$here/../install_via_decide.c" -o "$out/test_install_via"
+"$out/test_install_via"
 
 # Set means meant: a job that names a cJSON must not skip these quietly, nor
 # compile any other cJSON than the one the firmware ships.

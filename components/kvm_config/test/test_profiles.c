@@ -517,6 +517,24 @@ static void ascii_only(void)
     CHECK(strcmp(kvm_setting_str("vnc_pass"), "Pa$s 9~") == 0);
 }
 
+/* The username changes only through the password call (#121): a settings
+ * save may repeat it, not change it, and the rest of that save is not written. */
+static void username_needs_password(void)
+{
+    char err[160] = "";
+    const char *was = kvm_setting_str("sec_user");
+    char body[96];
+    snprintf(body, sizeof(body), "{\"sec_user\":\"%s\"}", was);
+    CHECK(kvm_settings_apply_json(body, err, sizeof(err)) == ESP_OK);
+    CHECK(kvm_settings_apply_json("{\"usb_pad\":3,\"sec_user\":\"mallory\"}", err, sizeof(err)) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(strstr(err, "current password") != NULL);
+    CHECK(strcmp(kvm_setting_str("sec_user"), was) == 0);
+    CHECK(kvm_setting_int("usb_pad") != 3);
+    CHECK(kvm_setting_set_str("sec_user", "owner") == ESP_OK); /* what the password call does */
+    CHECK(strcmp(kvm_setting_str("sec_user"), "owner") == 0);
+}
+
 static bool ends_with(const char *s, const char *tail)
 {
     const size_t n = strlen(s), t = strlen(tail);
@@ -1023,6 +1041,7 @@ int main(void)
     bad += run(release_row);
     bad += run(release_row_again);
     bad += run(ascii_only);
+    bad += run(username_needs_password);
     fake_nvs_clear();
     bad += run(usb_net_room);
     fake_nvs_clear();

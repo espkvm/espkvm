@@ -4,6 +4,12 @@ Everything the console does is available over HTTP and two WebSockets. This
 page lists all of it. The console itself is the reference client: what it
 sends is in `web/src`.
 
+## Stability
+
+From 1.0 on, `/api/v1` keeps working through every 1.x release. An endpoint is not removed, and a field keeps its name and meaning. New endpoints and new fields can appear, so a client should skip what it does not know. The setting keys in `/api/v1/settings` count as API too. A change that would break this waits for 2.0.
+
+The tools for chasing a problem are left out of this, so they can follow what the problem needs: `/system/memory`, `/system/coredump`, `/system/usbprobe`, `/system/pinprobe` and `/video/timing`. WebSocket messages not listed below are left out too.
+
 ## Signing in
 
 The device keeps a session in a cookie, `kvm_session`, good for 12 hours. Sign
@@ -49,7 +55,7 @@ be given a URL.
 
 | | |
 |---|---|
-| `GET /api/capabilities` | what this device can do, and why it cannot do the rest |
+| `GET /api/v1/capabilities` | what this device can do, and why it cannot do the rest. `/api/capabilities` answers the same |
 | `GET /api/v1/settings`, `PUT` | settings, validated and applied as a whole |
 | `GET /api/v1/settings/schema` | title, range and help text for every setting; `profile: true` on the ones a device profile can hold; `labels` (what the console shows for each choice), `unit`, and `showIf: {key, eq}` or `{key, ne}` for a setting shown only while another one holds a value |
 | `GET /api/v1/regions` | screen areas: each one's rectangle (parts of the frame, 0..1), mode (`change`, `still`, `like`, `unlike`, `colour`), threshold (% of the area that must differ), hold (seconds), colour, `notify`, `clip`, and `live`: whether it is on, how far off it is, its main colour, how many times it fired |
@@ -60,12 +66,13 @@ be given a URL.
 | `GET /api/v1/locale` | the console language kept on the device, as its JSON file (see [TRANSLATING.md](TRANSLATING.md)), or 404 for English. Needs no sign-in, so the sign-in page opens in it too |
 | `PUT /api/v1/locale`, `DELETE /api/v1/locale` | keep a language file on the device (the body, at most 512 KB, in the flash `storage` partition) or go back to English. The device stores the file as it is: the console checks it each time it loads it |
 | `POST /api/v1/settings/reset` | put every setting back to its default |
-| `GET /api/v1/system/info` | version, uptime, free memory, chip temperature and revision (`chipRev`, 301 = v3.1), thermal state, network, ATX power state, the VPN (`wg.up`, `wg.awg` while AmneziaWG is in use, `wg.error` saying why WireGuard did not start) |
+| `GET /api/v1/system/info` | version, uptime, free memory, chip temperature and revision (`chipRev`, 301 = v3.1), how the running version was installed (`installVia`: `url`, `upload`, `slot`, `rollback`, `usb`, `flash`, or empty when an older build left no record), thermal state, network, ATX power state, the VPN (`wg.up`, `wg.awg` while AmneziaWG is in use, `wg.error` saying why WireGuard did not start) |
 | `GET /api/v1/system/memory` | each heap (internal, DMA, PSRAM) with its largest free piece and the lowest it has been, and every task's stack: where it is, its size and how close it has come to the end |
 | `GET /api/v1/system/log` | the device's own log, as a file |
 | `GET /api/v1/system/coredump`, `DELETE` | the crash dump a panic left in flash, as a file, or throw it away |
-| `POST /api/v1/system/update` | firmware image, written to the spare slot. `?trial=600` puts it on trial (60 to 3600 s): it goes back to the old image unless kept in time |
-| `POST /api/v1/system/install`, `GET` | `{"version"}`: the device fetches that published release and installs it; GET is the progress. `"trial": 600` as above |
+| `POST /api/v1/system/update` | firmware image, written to the spare slot. `?trial=600` puts it on trial (60 to 3600 s): it goes back to the old image unless kept in time. `?signed=1` holds the image to the release signature sent just before, and refuses it if it does not match |
+| `POST /api/v1/system/update/signature` | `{"version", "sums", "minisig"}`: a release's `sha256sums.txt` and `sha256sums.txt.minisig` as published. The device checks them with the key built into it and keeps this board's checksum for the next upload with `?signed=1`, for 10 minutes. 422 with the reason when the signature is not good |
+| `POST /api/v1/system/install`, `GET` | `{"version"}`: the device fetches that published release and installs it. GET is the progress. `"trial": 600` as above. A release from 0.88.0 on must carry a good signature from the project's key (see [FLASHING](FLASHING.md#checking-a-download)), or nothing is written |
 | `POST /api/v1/system/update/keep` | keep the update that is on trial. `trialSeconds` in `/system/info` says how long is left, 0 when none is |
 | `POST /api/v1/system/update/rollback` | drop the update that is on trial and restart onto the old image |
 | `POST /api/v1/system/boot-slot` | boot the other slot on the next restart |
@@ -75,13 +82,16 @@ be given a URL.
 | `GET /api/v1/system/pinprobe?pins=19,20` | how fast each pin is switching, and the level it sat at. Only listens; `&test=<pin>` drives a 48 kHz square wave on a free pin to prove it counts |
 | `GET /api/v1/pins` | the board's expansion header, and which GPIOs it leaves free |
 | `POST`/`GET /api/v1/wifi/scan` | start a scan, then read what it found (boards with an ESP32-C6): `status`, `aps` (`ssid`, `rssi`, `auth`, 0 = open), and `error` when it failed |
+| `POST /api/v1/wifi/coproc/update` | install the Wi-Fi chip firmware this build carries. Progress is under `coproc` in `/api/v1/system/info`, and the device restarts when it is done. 404 when the build carries none, 409 when the chip is not running (not in a Wi-Fi mode) or busy |
+| `GET /api/v1/tailscale` | `state` (`off`, `waiting`, `connecting`, `login`, `refused`, `up`), `address`, `name`, `loginUrl`, `error`, `keyExpiry`, `keyExpired`, `relay` (`region`, `up`), and `peers`: `ip`, `name`, `user`, `userName`, `online`, `path` (`direct` or `relay`), `endpoint`, `relay`, `ms`, `msDirect` |
+| `POST /api/v1/tailscale/logout` | leave the tailnet and forget its keys. 409 when the request itself came over Tailscale, 503 when Tailscale is not running |
 
 ### Sign-in and certificates
 
 | | |
 |---|---|
-| `GET /api/v1/auth/session` | whether a login is required, who is signed in, whether two-factor is on and a viewing token exists, `viewOnly` (signed in as the viewer) and `viewer` (a viewer password is set) |
-| `POST /api/v1/auth/login`, `/logout`, `/password` | the session, and changing the password. On the setup hotspot the first password also takes `network` (`ethernet`, `wifi` with `ssid` and `wifiPass`, or `ap` with `apPass`) - the choices are in the session's `setupNetwork` - and the device restarts |
+| `GET /api/v1/auth/session` | whether a login is required, who is signed in (`user`, empty before sign-in), whether two-factor is on and a viewing token exists, `viewOnly` (signed in as the viewer) and `viewer` (a viewer password is set) |
+| `POST /api/v1/auth/login`, `/logout`, `/password` | the session, and changing the sign-in. `/password` takes `current` and `next`, and an optional `user`, the new username. With `user` the password can stay as it is: leave `next` out. The username changes only here, a `PUT /api/v1/settings` that changes `sec_user` gets 400, one that repeats it is fine. Every session ends on a change. On the setup hotspot the first password also takes `network` (`ethernet`, `wifi` with `ssid` and `wifiPass`, or `ap` with `apPass`) - the choices are in the session's `setupNetwork` - and the device restarts |
 | `POST /api/v1/auth/viewer` | the view-only sign-in: `current` (your password) and `next` (the viewer's password, or empty to turn it off). The viewer signs in as user `viewer`, with no two-factor code. Every view-only session ends on a change |
 | `POST /api/v1/auth/2fa/begin`, `/enable`, `/disable`, `/recovery` | set up two-factor sign-in (a secret and its QR code), confirm it with a code, turn it off, or make new recovery codes; the last three take `password` and `code` |
 | `POST /api/v1/auth/token`, `DELETE` | the viewing token, above |
@@ -173,6 +183,10 @@ These need the agent API, and answer 409 when no target is attached.
 | `POST /api/v1/serial/send` | `{"text":"root","enter":true}`; needs the agent API |
 | `GET /api/v1/netlog` | the target's log over the network (netconsole or syslog): listening or not, port, packets, last sender |
 | `GET /api/v1/netlog/log` | `?since=N` for what came after position N (the reply's `X-Log-Pos` is where to ask from next); without it, all 64 KB kept, as a file |
+| `GET /api/v1/tools` | ESP-KVM Tools on the target: `mode`, `port`, `connected`, and once it is connected `version`, `os` and `ops` (what it can do) |
+| `GET /api/v1/tools/info` | the target machine, as the program reports it: name, OS, uptime, addresses |
+| `GET`/`POST /api/v1/tools/clipboard` | the target's clipboard as `{"text"}`, up to 64 KB |
+| `POST /api/v1/tools/power` | `{"action":"shutdown"\|"reboot"}`, done by the program on the target. Its errors become 403 (not allowed there), 409 (no desktop, or locked), 400 and 502. It is 409 also when it is not connected, and 504 when it does not answer |
 
 ### Automation and notifications
 
@@ -193,6 +207,7 @@ A small part of [Redfish](https://www.dmtf.org/standards/redfish), the server-ma
 | | |
 |---|---|
 | `GET /redfish/v1` | the service root, open without a password |
+| `GET /redfish/v1/Systems`, `/Managers`, `/Managers/1/VirtualMedia` | the collections, one member each, so a client can walk from the root |
 | `GET /redfish/v1/Systems/1` | the target. `PowerState` comes from the power LED when one is wired, otherwise `On` while HDMI has a picture and `null` without one |
 | `POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset` | `{"ResetType": ...}`. With ATX wiring: `On`, `ForceOff` (holds the button), `GracefulShutdown` and `PushPowerButton` (press it), `ForceRestart` (the reset button). Without it only `On`, which sends Wake-on-LAN and the USB wake signal |
 | `GET /redfish/v1/Managers/1` | the device itself, with its firmware version |
@@ -232,13 +247,15 @@ Binary; the first byte is the message.
 | `0x06` ping | also asks for the status |
 | `0x07` take control | become the controlling client; whoever held it loses it |
 | `0x08` gamepad | buttons u16, hat u8 (8 = none), lx, ly, rx, ry u8 (128 = centre) |
+| `0x0a` USB screen | revision u32 asks for the state when it has changed. Add enabled u8 and display u8 to set it: display 0 picks any screen, N the Nth in the list, 255 only turns it on or off. Ignored on boards without USB screen sharing |
 
 | Device to client | |
 |---|---|
-| `0x81` status | flags u8 (bit 0: a target is attached), keyboard LEDs u8 |
+| `0x81` status | flags u8 (bit 0: the target has the USB devices, bit 1: the USB port has power, bit 2: the picture comes over USB), keyboard LEDs u8 |
 | `0x82` pong | |
 | `0x83` control | 0 held by another client, 1 you hold it, 2 free, 3 view-only sign-in (control can never be taken) |
-| `0x84` update | phase, then percent |
+| `0x84` update | phase u8 (0 receiving, 1 checking, 2 restarting, 3 failed), percent u8 |
+| `0x86` USB screen | revision u32, flags u8 (bit 0 on, bit 1 OS Services connected, bit 2 the screen is larger than the size granted), the pairing fingerprint OS Services shows (23 ASCII bytes, 8 hex pairs), the chosen screen's name (length u16, then the name), then each screen the target offers (length u16, then the name) |
 
 Input from a client that does not hold control is ignored. The console pings
 every 2.5 s.
@@ -247,6 +264,8 @@ every 2.5 s.
 
 The first message from the client subscribes: `0x01` for the picture, or
 `0x02` for the screen as characters (JSON text frames). Any later message asks for a keyframe.
+
+After a picture subscription the device sends `0x85` once. A client that has seen it can send `0x09` for each frame it has shown, and the device then keeps at most 2 frames (6 on H.264) ahead of those acks instead of filling the network buffer. A client that never acks gets every frame as before.
 
 Every picture frame is a 12-byte header and the payload:
 

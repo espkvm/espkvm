@@ -14,6 +14,8 @@
   { "id": "sparkfun-p4-wifi", "label": "SparkFun IoT RedBoard ESP32-P4 (Wi-Fi)", "untested": true },
   { "id": "p4-touch-lcd-7b", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B", "untested": true },
   { "id": "p4-touch-lcd-4b", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-4B", "untested": true },
+  { "id": "p4-touch-lcd-xc", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-XC", "untested": true },
+  { "id": "p4-touch-lcd-x", "label": "Waveshare ESP32-P4-WIFI6-Touch-LCD-7/8/10.1", "untested": true },
   { "id": "viewe-p4-pi", "label": "VIEWE ESP32-P4-Pi",             "image": "docs/board-viewe-p4-pi.webp", "untested": true },
   { "id": "p4-guition", "label": "Guition ESP32-P4-M3-Dev",            "image": "docs/board-guition.webp", "unmeasured": true },
   { "id": "firebeetle2-p4", "label": "DFRobot FireBeetle 2 ESP32-P4", "image": "docs/board-firebeetle2.webp" },

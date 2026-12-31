@@ -280,7 +280,7 @@ finds Default where it was.
 Each one reports whether it is compiled in,
 whether the hardware supports it, and whether it is switched on. A control the
 hardware cannot support is shown disabled, with the device's own explanation on
-it - not hidden, and not left to fail silently. `GET /api/capabilities` is that
+it - not hidden, and not left to fail silently. `GET /api/v1/capabilities` is that
 registry.
 
 ## Recording and screenshots

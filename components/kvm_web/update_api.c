@@ -34,6 +34,7 @@
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_ota_ops.h"
+#include "kvm_install_via.h"
 #include "kvm_ota_trial.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -53,6 +54,9 @@
 #include "lwip/sockets.h"
 
 #include "cJSON.h"
+#include "fw_sig.h"
+#include "kvm_board_header.h"
+#include "psa/crypto.h"
 
 #include "http_recv.h"
 
@@ -139,13 +143,104 @@ void kvm_web_restart_soon(uint32_t delay_ms)
  */
 static esp_err_t api_system_update_post_body(httpd_req_t *req);
 
+/*
+ * A release the console checked the signature of, for the upload that follows.
+ *
+ * The console's "new firmware" button downloads the image in the browser and
+ * uploads it here, so the device never sees the release on GitHub. The console
+ * sends the release's signed checksum list first (POST .../update/signature),
+ * the device checks it with its own key and keeps the image's SHA-256, and the
+ * upload that says ?signed=1 must match it. Kept for one upload and 10 minutes.
+ */
+#define SIGNED_FOR_US (10LL * 60 * 1000 * 1000)
+static struct {
+    bool set;
+    int64_t at_us;
+    uint8_t sha256[32];
+} s_signed;
+static psa_hash_operation_t s_up_hash;
+
 /* The stream slows down for the length of the upload (video_frame_upload_begin). */
 esp_err_t api_system_update_post(httpd_req_t *req)
 {
     video_frame_upload_begin();
+    s_up_hash = psa_hash_operation_init();
     const esp_err_t ret = api_system_update_post_body(req);
+    psa_hash_abort(&s_up_hash);
     video_frame_upload_end();
     return ret;
+}
+
+/* ?signed=1 on the upload. */
+static bool update_signed(httpd_req_t *req)
+{
+    char q[64];
+    char v[8];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+           httpd_query_key_value(q, "signed", v, sizeof(v)) == ESP_OK && strcmp(v, "1") == 0;
+}
+
+/*
+ * POST /api/v1/system/update/signature {"version", "sums", "minisig"}: the
+ * release's sha256sums.txt and its signature, as published. Checked here with
+ * the key built into the firmware, for this board's image.
+ */
+#define SIG_BODY_MAX (FW_SIG_SUMS_MAX + FW_SIG_MINISIG_MAX + 1024)
+
+esp_err_t api_system_update_signature_post(httpd_req_t *req)
+{
+    if (!kvm_auth_check(req)) {
+        return kvm_auth_challenge(req);
+    }
+    s_signed.set = false;
+    if (req->content_len <= 0 || req->content_len > SIG_BODY_MAX) {
+        return send_json_error(req, "413 Payload Too Large", "expected the release's checksum list and signature");
+    }
+    char *buf = heap_caps_malloc((size_t)req->content_len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        return send_json_error(req, "500 Internal Server Error", "out of memory");
+    }
+    int got = 0;
+    int stalls = 0;
+    while (got < req->content_len) {
+        const int n = httpd_req_recv(req, buf + got, (size_t)(req->content_len - got));
+        if (kvm_recv_stalled(n) && ++stalls <= KVM_RECV_MAX_STALLS) {
+            continue;
+        }
+        if (n <= 0) {
+            free(buf);
+            return send_json_error(req, "400 Bad Request", "could not read the body");
+        }
+        stalls = 0;
+        got += n;
+    }
+    buf[got] = '\0';
+    cJSON *j = cJSON_Parse(buf);
+    free(buf);
+    const cJSON *jv = cJSON_GetObjectItem(j, "version");
+    const cJSON *js = cJSON_GetObjectItem(j, "sums");
+    const cJSON *jm = cJSON_GetObjectItem(j, "minisig");
+    if (!cJSON_IsString(jv) || !cJSON_IsString(js) || !cJSON_IsString(jm) ||
+        strlen(jv->valuestring) >= FW_INSTALL_VERSION_MAX) {
+        cJSON_Delete(j);
+        return send_json_error(req, "400 Bad Request", "expected JSON {version, sums, minisig}");
+    }
+    char image[128];
+    snprintf(image, sizeof(image), "espkvm-%s-%s.bin", jv->valuestring, kvm_board_id());
+    uint8_t sha256[32];
+    const fw_sig_result_t r = fw_sig_check(FW_SIG_PUBKEY, js->valuestring, strlen(js->valuestring),
+                                           jm->valuestring, jv->valuestring, image, sha256);
+    cJSON_Delete(j);
+    if (r != FW_SIG_OK) {
+        ESP_LOGW(TAG, "release signature refused: %s", fw_sig_why(r));
+        return send_json_error(req, "422 Unprocessable Content", fw_sig_why(r));
+    }
+    memcpy(s_signed.sha256, sha256, sizeof(sha256));
+    s_signed.at_us = esp_timer_get_time();
+    s_signed.set = true;
+    ESP_LOGI(TAG, "release signature checked for %s", image);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"checked\":true}");
 }
 
 /*
@@ -183,6 +278,10 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
     if (kvm_ota_trial_left()) {
         return refuse_during_trial(req);
     }
+    /* A download from the release list writes the same spare slot. */
+    if (fw_install_busy()) {
+        return send_json_error(req, "409 Conflict", "another update is being installed");
+    }
     const long trial = update_trial_seconds(req);
     if (trial < 0) {
         return send_json_error(req, "400 Bad Request", "trial must be 60 to 3600 seconds");
@@ -196,6 +295,19 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
     }
     if ((size_t)req->content_len > target->size) {
         return send_json_error(req, "413 Payload Too Large", "image larger than the app slot");
+    }
+    /* Taken for this upload, whatever happens to it. */
+    const bool signed_upload = update_signed(req);
+    uint8_t want[32];
+    const bool have_sig = s_signed.set && esp_timer_get_time() - s_signed.at_us < SIGNED_FOR_US;
+    memcpy(want, s_signed.sha256, sizeof(want));
+    s_signed.set = false;
+    if (signed_upload && !have_sig) {
+        return send_json_error(req, "409 Conflict", "send the release signature first");
+    }
+    if (signed_upload &&
+        (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&s_up_hash, PSA_ALG_SHA_256) != PSA_SUCCESS)) {
+        return send_json_error(req, "500 Internal Server Error", "could not start the image check");
     }
 
     esp_ota_handle_t ota = 0;
@@ -248,6 +360,11 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
                      req->content_len, n);
             return send_json_error(req, "400 Bad Request", "upload was cut short");
         }
+        if (signed_upload && psa_hash_update(&s_up_hash, (const uint8_t *)chunk, (size_t)n) != PSA_SUCCESS) {
+            esp_ota_abort(ota);
+            ws_broadcast_update(UPDATE_FAILED, 0);
+            return send_json_error(req, "500 Internal Server Error", "could not check the image");
+        }
         err = esp_ota_write(ota, chunk, (size_t)n);
         if (err != ESP_OK) {
             esp_ota_abort(ota);
@@ -269,6 +386,14 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
 
     kvm_display_notice("UPDATE", "verifying", 100, 30000);
     ws_broadcast_update(UPDATE_VERIFYING, 100);
+    /* The bytes against the signed list, before the image can ever boot. */
+    if (signed_upload && psa_hash_verify(&s_up_hash, want, sizeof(want)) != PSA_SUCCESS) {
+        esp_ota_abort(ota);
+        kvm_display_notice("UPDATE", "bad image", -1, 10000);
+        ws_broadcast_update(UPDATE_FAILED, 0);
+        ESP_LOGE(TAG, "the upload does not match the signed release");
+        return send_json_error(req, "400 Bad Request", "the image does not match the signed release");
+    }
     err = esp_ota_end(ota);
     if (err != ESP_OK) {
         /* Most often the image is not a valid application: a truncated upload
@@ -288,6 +413,10 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
         ESP_LOGE(TAG, "kvm_ota_trial_arm: %s", esp_err_to_name(err));
         return send_json_error(req, "500 Internal Server Error", "could not store the trial");
     }
+    esp_app_desc_t up;
+    if (esp_ota_get_partition_description(target, &up) == ESP_OK) {
+        kvm_install_via_mark("upload", up.version);
+    }
     err = esp_ota_set_boot_partition(target);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_set_boot_partition: %s", esp_err_to_name(err));
@@ -300,7 +429,8 @@ static esp_err_t api_system_update_post_body(httpd_req_t *req)
      * the connection is already gone (issue #13). */
     kvm_web_restart_soon(1000);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"status\":\"written\",\"restarting\":true}");
+    return httpd_resp_sendstr(req, signed_upload ? "{\"status\":\"written\",\"restarting\":true,\"signed\":true}"
+                                                 : "{\"status\":\"written\",\"restarting\":true}");
 }
 
 /*
@@ -453,6 +583,7 @@ esp_err_t api_system_boot_slot_post(httpd_req_t *req)
         (st == ESP_OTA_IMG_INVALID || st == ESP_OTA_IMG_ABORTED)) {
         return send_json_error(req, "409 Conflict", "that slot's image was marked bad");
     }
+    kvm_install_via_mark("slot", d.version);
     esp_err_t err = esp_ota_set_boot_partition(target);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "set_boot_partition(%s): %s", label, esp_err_to_name(err));

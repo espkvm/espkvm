@@ -47,6 +47,8 @@ sha256sum -c --ignore-missing sha256sums.txt
 
 The first line checks the list, the second checks your files against it. Both work with no network, so a machine that never goes online can check what it is about to flash.
 
+The device does the same check itself when it installs a release, from the update button or from the list of releases. It reads the signature with the key built into the firmware, makes sure the list is for the release asked for, and compares the image with the list before it can boot. An image uploaded from a file is not checked, so your own builds still install.
+
 ### Which revision
 
 The ESP32-P4 exists in two silicon families, and an image built for one **refuses
@@ -136,8 +138,12 @@ If auto-reset does not start the flash, hold **BOOT**, tap **RST**, release
 > The merged image writes the bootloader, partition table and app together at
 > offset 0. It is meant for a fresh flash and resets the device's stored settings.
 > To **update** an already-configured device, use the console's own
-> **Settings -> System -> Update** (OTA) instead, or flash only the app
-> `espkvm-<version>-<board>.bin` at `0x20000`, which leaves settings intact.
+> **Settings -> System -> Update** (OTA), or **Update, keep settings** on the
+> [web flasher](https://espkvm.io/flash/), which writes only the app to the spare
+> slot. With esptool, write the app `espkvm-<version>-<board>.bin` at `0x20000`
+> and erase the boot record so the device starts that slot:
+> `esptool --chip esp32p4 -p <port> -b 921600 write-flash 0x20000 espkvm-<version>-<board>.bin`, then
+> `esptool --chip esp32p4 -p <port> erase-region 0xf000 0x2000`. Settings stay either way.
 
 ---
 

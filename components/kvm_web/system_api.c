@@ -78,6 +78,7 @@
 #include "kvm_caps.h"
 #include "kvm_display.h"
 #include "kvm_log.h"
+#include "kvm_install_via.h"
 #include "kvm_settings.h"
 #include "kvm_profiles.h"
 #include "kvm_record.h"
@@ -812,7 +813,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      "\"jiggler\":{\"everyS\":%d,\"nudges\":%u},\"usbPad\":\"%s\","
                      "\"tools\":{\"port\":%s,\"connected\":%s},"
                      "\"coproc\":%s,\"rtc\":%s,\"rtcChip\":\"%s\",\"boardTempC\":%s,"
-                     "\"crashDumpBytes\":%u,\"installId\":\"%s\",\"chipRev\":%u,"
+                     "\"crashDumpBytes\":%u,\"installId\":\"%s\",\"installVia\":\"%s\",\"chipRev\":%u,"
                      "\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u}}",
                      app->project_name, app->version, app->date, app->time, kvm_board_id(),
                      app->idf_ver,
@@ -845,7 +846,7 @@ esp_err_t api_system_info_get(httpd_req_t *req)
                      tools.port ? "true" : "false", tools.connected ? "true" : "false",
                      coproc_json,
                      kvm_rtc_present() ? "true" : "false", kvm_rtc_name(), board_temp, dump_bytes,
-                     install_id, (unsigned)chip.revision, (unsigned)nvs.used_entries,
+                     install_id, kvm_install_via(), (unsigned)chip.revision, (unsigned)nvs.used_entries,
                      (unsigned)nvs.free_entries, (unsigned)nvs.total_entries);
     if (n <= 0 || n >= (int)sizeof(body)) {
         return send_json_error(req, "500 Internal Server Error", "system info too long");
